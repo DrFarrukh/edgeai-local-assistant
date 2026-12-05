@@ -91,7 +91,8 @@ export function stripMarkdownForSpeech(md: string): string {
   text = text.replace(/\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]/g, '') // citations [1] / [1, 2] / [1-3]
   text = text.replace(/\[\s*\d[\d,\s–-]*\]/g, '') // leftover numeric brackets
   text = text.replace(/【[^】]*】/g, '') // fullwidth citations
-  // Drop table separator rows and any line that is mostly pipes/dashes.
+  text = tablesToProse(text) // tables -> natural sentences
+  // Drop remaining separator rows / horizontal rules.
   text = text
     .split('\n')
     .filter((line) => !/^\s*\|?[\s:|-]*\|[\s:|-]*$/.test(line))
@@ -103,6 +104,64 @@ export function stripMarkdownForSpeech(md: string): string {
   text = text.replace(/[*_~>]/g, '') // emphasis / blockquote marks
   text = text.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim()
   return text
+}
+
+const SEP_RE = /^\s*\|?[\s:|-]*\|[\s:|-]*$/
+
+function splitRow(line: string): string[] {
+  let l = line.trim()
+  if (l.startsWith('|')) l = l.slice(1)
+  if (l.endsWith('|')) l = l.slice(0, -1)
+  return l.split('|').map((c) => c.trim())
+}
+
+function cleanCell(s: string): string {
+  return s
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/[`*_~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[ .,;:]+|[ .,;:]+$/g, '')
+}
+
+/** Convert markdown tables into natural spoken sentences, one per row. */
+export function tablesToProse(text: string): string {
+  const lines = text.split('\n')
+  const out: string[] = []
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    const next = lines[i + 1] ?? ''
+    if (line.includes('|') && SEP_RE.test(next) && next.includes('-')) {
+      const headers = splitRow(line)
+      i += 2
+      while (i < lines.length && lines[i].includes('|') && !SEP_RE.test(lines[i])) {
+        const cells = splitRow(lines[i])
+        if (cells.some((c) => c)) {
+          const vals = cells.map(cleanCell)
+          const heads = headers.map(cleanCell)
+          while (vals.length < heads.length) vals.push('')
+          const label = vals[0]
+          const parts: string[] = []
+          for (let k = 1; k < heads.length; k++) {
+            const value = (vals[k] ?? '').replace(/"/g, '')
+            if (!value) continue
+            const header = heads[k].toLowerCase()
+            const lead = /^(the|its|this) /.test(header) ? '' : 'the '
+            parts.push(`${lead}${header} is "${value}"`)
+          }
+          const prefix = label ? `${label}. ` : ''
+          if (parts.length) out.push(`${prefix}${parts.join('. ')}.`)
+          else if (label) out.push(`${label}.`)
+        }
+        i += 1
+      }
+      continue
+    }
+    out.push(line)
+    i += 1
+  }
+  return out.join('\n')
 }
 
 export function voiceToProvider(voice: string): 'ollama' | 'kokoro' | 'vertex' {

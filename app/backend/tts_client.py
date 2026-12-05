@@ -38,12 +38,84 @@ _EMOJI_RE = re.compile(
 )
 
 
+def _split_table_row(line: str) -> list[str]:
+    line = line.strip()
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|"):
+        line = line[:-1]
+    return [cell.strip() for cell in line.split("|")]
+
+
+def _table_to_prose(text: str) -> str:
+    """Convert markdown tables into natural spoken sentences, one per row.
+
+    Example row -> column mapping becomes:
+      "<first column>: <header2> is "<cell2>". <header3> is "<cell3>"."
+    Headers are used to phrase the sentence so it reads naturally rather than
+    as a run-on list of bare cells.
+    """
+    lines = text.splitlines()
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if "|" in line and i + 1 < len(lines) and re.match(r"^\s*\|?[\s:|-]+\|[\s:|-]*$", lines[i + 1]) and "-" in lines[i + 1]:
+            headers = _split_table_row(line)
+            i += 2  # skip header + separator
+            while i < len(lines) and "|" in lines[i] and not re.match(r"^\s*\|?[\s:|-]+\|[\s:|-]*$", lines[i]):
+                cells = _split_table_row(lines[i])
+                if any(cells):
+                    out.append(_row_to_sentence(headers, cells))
+                i += 1
+            continue
+        out.append(line)
+        i += 1
+    return "\n".join(out)
+
+
+def _clean_cell(text: str) -> str:
+    """Strip inline markdown/citations from a single table cell."""
+    text = _EMOJI_RE.sub("", text or "")
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\[[^\]]*\]", "", text)  # citations [3], [1, 6]
+    text = re.sub(r"[`*_~]+", "", text)
+    return re.sub(r"\s+", " ", text).strip().strip(" .,;:")
+
+
+def _row_to_sentence(headers: list[str], cells: list[str]) -> str:
+    vals = [_clean_cell(c) for c in cells]
+    heads = [_clean_cell(h) for h in headers]
+    vals += [""] * (len(heads) - len(vals))
+    label = vals[0]
+    parts: list[str] = []
+    # First cell is the row label; remaining cells are described via their header.
+    for idx in range(1, len(heads)):
+        value = vals[idx] if idx < len(vals) else ""
+        if not value:
+            continue
+        value = value.replace('"', "")  # avoid nested/broken quotes
+        header = heads[idx].lower()
+        # Read headers that already start with "the/its/…" naturally.
+        lead = "" if header.startswith(("the ", "its ", "this ")) else "the "
+        parts.append(f'{lead}{header} is "{value}"')
+    if not label and not parts:
+        return ""
+    prefix = f"{label}. " if label else ""
+    if not parts:
+        return prefix.strip()
+    sentence = ". ".join(parts)
+    # Capitalize the first header phrase for a natural sentence start.
+    return f"{prefix}{sentence}."
+
+
 def clean_text_for_speech(text: str) -> str:
     """Strip emojis and markdown punctuation so TTS reads natural prose."""
     text = text or ""
+    # Convert markdown tables into natural spoken sentences first.
+    text = _table_to_prose(text)
     cleaned = _EMOJI_RE.sub("", text)
-    # Markdown tables -> drop separator rows ("|---|---|") and strip pipes so the
-    # cells read as normal text instead of "pipe dash dash pipe".
+    # Any leftover pipe fragments (non-table rows) are flattened to spaces.
     cleaned = re.sub(r"(?m)^\s*\|?[\s:|-]*\|[\s:|-]*$", "", cleaned)  # separator rows
     cleaned = re.sub(r"(?m)^\s*[-*_]{3,}\s*$", "", cleaned)  # horizontal rules (---, ***, ___)
     cleaned = re.sub(r"\|\s*", " ", cleaned).replace("|", " ")

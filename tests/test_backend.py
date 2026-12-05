@@ -472,6 +472,23 @@ async def test_speech_strips_emojis_and_markdown(client, monkeypatch):
     assert captured["text"] == "Hello! How can I help you?"
 
 
+def test_clean_text_turns_table_into_natural_sentence():
+    from app.backend.tts_client import clean_text_for_speech
+
+    md = (
+        "| Category | Key Concept | Details & Function | Primary Applications |\n"
+        "|---|---|---|---|\n"
+        '| Data Stream | The "Streaming" Component | Refers to real-time signals [1, 6]. | '
+        "Instant control of devices. |\n"
+    )
+    spoken = clean_text_for_speech(md)
+    assert "|" not in spoken
+    assert "Data Stream." in spoken
+    assert 'the key concept is "The Streaming Component"' in spoken
+    assert 'the primary applications is "Instant control of devices"' in spoken
+    assert "[1, 6]" not in spoken
+
+
 @pytest.mark.asyncio
 async def test_speech_rejects_emoji_only_without_synth(client, monkeypatch):
     called = {"n": 0}
