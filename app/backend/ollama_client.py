@@ -119,6 +119,7 @@ class OllamaClient:
             "options": {
                 "temperature": temperature,
                 "num_ctx": context_window,
+                "num_predict": -1,
             }
         }
         if tools:

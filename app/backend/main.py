@@ -1009,6 +1009,9 @@ async def chat(request: ChatRequest):
                             })
                 except Exception as exc:  # pragma: no cover
                     logger.warning("Deterministic math failed: %s", exc)
+            empty_content_retried = False
+            force_no_think = False
+            last_thinking = ""
             for round_idx in range(max_rounds):
                 pending_tool_calls = []
                 assistant_content = ""
@@ -1018,7 +1021,7 @@ async def chat(request: ChatRequest):
                     "messages": loop_messages,
                     "temperature": request.temperature,
                     "context_window": request.context_window,
-                    "think": request.think,
+                    "think": False if force_no_think else request.think,
                     "system_prompt": system_prompt,
                 }
                 if tools and round_idx < max_rounds - 1:
@@ -1048,14 +1051,28 @@ async def chat(request: ChatRequest):
 
                 made_tool_calls = bool(pending_tool_calls) and round_idx < max_rounds - 1
                 if not made_tool_calls:
-                    # If the model forgot to close </think> and emitted the final
-                    # answer inside thinking, rescue it so the UI doesn't show
-                    # "(No response received.)" and the plot fallback can still run.
                     if not assistant_content.strip() and round_thinking.strip():
                         if "</think>" in round_thinking:
                             assistant_content = round_thinking.split("</think>", 1)[1].strip()
+                        elif not empty_content_retried and round_idx < max_rounds - 1:
+                            # Model burned its turn inside thinking without emitting
+                            # content; run one silent think=False follow-up turn.
+                            empty_content_retried = True
+                            force_no_think = True
+                            last_thinking = round_thinking.strip()
+                            loop_messages.append({
+                                "role": "user",
+                                "content": (
+                                    "Output your complete final answer now"
+                                    + ("" if plot_done else ", and call `run_code` if a requested plot still needs to be rendered")
+                                    + "."
+                                ),
+                            })
+                            continue
                         else:
                             assistant_content = round_thinking.strip()
+                    elif not assistant_content.strip() and last_thinking:
+                        assistant_content = last_thinking
                     # Final answer: clean it (drop code dumps unless the user asked
                     # for code) and stream as one chunk.
                     final_text = assistant_content
