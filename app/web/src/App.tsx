@@ -29,12 +29,12 @@ import type {
   Source,
 } from './lib/types'
 import {
-  base64ToDataUrl,
   fileToBase64,
   popCompleteSentences,
   uid,
   voiceToProvider,
 } from './lib/utils'
+import { TtsPlayer } from './lib/ttsPlayer'
 
 function SettingsStore() {
   const [settings, setSettings] = useState<Settings>(() => {
@@ -95,7 +95,6 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const ttsStream = useRef<ReturnType<typeof createSpeechStream> | null>(null)
-  const ttsAudioEl = useRef<HTMLAudioElement | null>(null)
 
   // ---- Load models ----
   const loadModels = useCallback(async () => {
@@ -198,36 +197,13 @@ export default function App() {
     [settings.ttsVoice],
   )
 
-  // Sequential audio playback queue so streamed TTS chunks don't overlap.
-  const audioQueue = useRef<string[]>([])
-  const audioPlaying = useRef(false)
+  // Gapless streaming TTS via a single shared Web Audio player.
+  const ttsPlayerRef = useRef<TtsPlayer | null>(null)
+  if (!ttsPlayerRef.current) ttsPlayerRef.current = new TtsPlayer()
 
-  const playNextQueued = useCallback(() => {
-    if (audioPlaying.current) return
-    const next = audioQueue.current.shift()
-    if (!next) return
-    audioPlaying.current = true
-    const audio = new Audio(base64ToDataUrl(next))
-    ttsAudioEl.current = audio
-    const finish = () => {
-      audioPlaying.current = false
-      playNextQueued()
-    }
-    audio.onended = finish
-    audio.onerror = finish
-    audio.play().catch(() => {
-      // Autoplay blocked or failed — drop this clip and continue.
-      finish()
-    })
+  const playTtsChunk = useCallback((b64: string) => {
+    void ttsPlayerRef.current?.enqueue(b64)
   }, [])
-
-  const playTtsChunk = useCallback(
-    (b64: string) => {
-      audioQueue.current.push(b64)
-      playNextQueued()
-    },
-    [playNextQueued],
-  )
 
   // ---- Build wire messages ----
   const toWireMessages = (msgs: UIMessage[]): ChatMessage[] =>
@@ -344,10 +320,8 @@ export default function App() {
       // Start streaming TTS if enabled.
       let ttsBuffer = ''
       if (settings.ttsEnabled) {
-        // Reset any pending playback from a previous reply.
-        audioQueue.current = []
-        audioPlaying.current = false
-        ttsAudioEl.current?.pause()
+        // Stop any playback from a previous reply so streams never overlap.
+        ttsPlayerRef.current?.stop()
         const id = uid()
         ttsStream.current = createSpeechStream(id, {
           onAudio: playTtsChunk,
@@ -371,7 +345,10 @@ export default function App() {
         ttsBuffer += chunk
         const { ready, rest } = popCompleteSentences(ttsBuffer)
         ttsBuffer = rest
-        for (const sentence of ready) enqueueTts(sentence, false)
+        for (const sentence of ready) {
+          // Skip fragments with no speakable letters/digits (e.g. emoji or "**").
+          if (/[\p{L}\p{N}]/u.test(sentence)) enqueueTts(sentence, false)
+        }
       }
 
       try {
@@ -432,7 +409,8 @@ export default function App() {
       } finally {
         if (ttsStream.current) {
           const tail = ttsBuffer.trim()
-          enqueueTts(tail, true)
+          if (tail && /[\p{L}\p{N}]/u.test(tail)) enqueueTts(tail, true)
+          else enqueueTts('', true)
           ttsStream.current = null
         }
         const assistant: UIMessage = {

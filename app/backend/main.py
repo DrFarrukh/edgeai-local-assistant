@@ -79,7 +79,12 @@ async def model_capabilities(request: UnloadModelRequest):
         raise HTTPException(status_code=503, detail=f"Could not get model capabilities: {e}") from e
 
 async def _synthesize_audio(text: str, provider: str, model: str, voice: str | None) -> bytes:
-    spoken_text = clean_text_for_speech(text) or text
+    spoken_text = clean_text_for_speech(text)
+    if not spoken_text:
+        # Nothing speakable (e.g. a chunk that was only emoji/markdown).
+        # Do not fall back to raw text, which would make TTS read emoji names
+        # like "smiling face with smiling eyes" or "asterisk".
+        return b""
     if provider == "kokoro":
         return await synthesize_kokoro_tts(spoken_text, voice=voice or "af_heart")
     if provider == "vertex":
@@ -91,7 +96,11 @@ async def _synthesize_audio(text: str, provider: str, model: str, voice: str | N
 async def speech(request: SpeechRequest):
     try:
         audio = await _synthesize_audio(request.input, request.provider, request.model, request.voice)
+        if not audio:
+            raise HTTPException(status_code=422, detail="No speakable text after cleaning")
         return Response(content=audio, media_type="audio/wav")
+    except HTTPException:
+        raise
     except httpx.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Speech synthesis failed: {e}") from e
     except Exception as e:
@@ -104,7 +113,9 @@ async def speech_enqueue(request: SpeechEnqueueRequest):
     if request.text.strip():
         try:
             audio = await _synthesize_audio(request.text, request.provider, request.model, request.voice)
-            await queue.put(base64.b64encode(audio).decode("ascii"))
+            if audio:
+                await queue.put(base64.b64encode(audio).decode("ascii"))
+            # If empty (nothing speakable), skip this chunk silently.
         except Exception as e:
             await queue.put({"error": str(e)})
     if request.done:

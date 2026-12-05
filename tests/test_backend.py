@@ -473,6 +473,38 @@ async def test_speech_strips_emojis_and_markdown(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_speech_rejects_emoji_only_without_synth(client, monkeypatch):
+    called = {"n": 0}
+
+    async def fake_kokoro_tts(text, voice="af_heart"):
+        called["n"] += 1
+        return b"RIFF"
+
+    monkeypatch.setattr("app.backend.main.synthesize_kokoro_tts", fake_kokoro_tts)
+
+    response = await client.post(
+        "/speech",
+        json={"provider": "kokoro", "input": "😄 😊 🎉 **"},
+    )
+    assert response.status_code == 422
+    assert called["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_speech_enqueue_skips_emoji_only_chunks(client, monkeypatch):
+    calls = []
+
+    async def fake_kokoro_tts(text, voice="af_heart"):
+        calls.append(text)
+        return b"RIFFok"
+
+    monkeypatch.setattr("app.backend.main.synthesize_kokoro_tts", fake_kokoro_tts)
+    await client.post("/speech/enqueue", json={"stream_id": "emoji-skip", "text": "😄 🙂"})
+    await client.post("/speech/enqueue", json={"stream_id": "emoji-skip", "text": "Real words.", "done": True})
+    assert calls == ["Real words."]
+
+
+@pytest.mark.asyncio
 async def test_search_web_skips_empty_query():
     from app.backend import search_client
 

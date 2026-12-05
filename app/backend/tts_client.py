@@ -41,10 +41,16 @@ _EMOJI_RE = re.compile(
 def clean_text_for_speech(text: str) -> str:
     """Strip emojis and markdown punctuation so TTS reads natural prose."""
     cleaned = _EMOJI_RE.sub("", text or "")
-    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
-    cleaned = re.sub(r"[`*_~]+", "", cleaned)
-    cleaned = re.sub(r"^\s{0,3}#{1,6}\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)  # markdown links -> text
+    cleaned = re.sub(r"^\s{0,3}#{1,6}\s+", "", cleaned, flags=re.MULTILINE)  # headings
+    cleaned = re.sub(r"[`*_~#>|]+", "", cleaned)  # markdown markers
+    cleaned = cleaned.replace("\u258c", "")  # streaming cursor ▌
+    # Drop any leftover control/symbol noise that would be read aloud.
+    cleaned = re.sub(r"[\u2500-\u25FF\u2B00-\u2BFF]+", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    # If nothing but punctuation/symbols remain, return empty (caller skips it).
+    if not re.search(r"[^\W\d_]", cleaned) and not re.search(r"\d", cleaned):
+        return ""
     return cleaned
 
 
