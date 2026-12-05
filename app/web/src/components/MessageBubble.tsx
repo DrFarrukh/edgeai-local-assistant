@@ -88,7 +88,7 @@ export function MessageBubble({
     <div className="animate-fade-up">
       {(message.thinking || (streaming && steps.length > 0)) && (
         <ThinkingPanel
-          steps={[]}
+          steps={steps}
           thinking={message.thinking ?? ''}
           active={!!streaming}
           seconds={message.thinkingSeconds}
@@ -100,10 +100,12 @@ export function MessageBubble({
           {message.content}
         </Markdown>
       ) : streaming ? (
-        <div className="flex items-center gap-2 py-1 text-sm text-muted">
-          <span className="search-spark" />
-          <span>Thinking…</span>
-        </div>
+        message.thinking || steps.length > 0 ? null : (
+          <div className="flex items-center gap-2 py-1 text-sm text-muted">
+            <span className="search-spark" />
+            <span>Thinking…</span>
+          </div>
+        )
       ) : (
         <div className="text-sm italic text-muted">(No response received.)</div>
       )}

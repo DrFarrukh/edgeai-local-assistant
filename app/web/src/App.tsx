@@ -97,7 +97,22 @@ export default function App() {
   const toggleTheme = useCallback(() => setTheme((t) => (t === 'dark' ? 'light' : 'dark')), [])
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [chatsOpen, setChatsOpen] = useState(false)
+  const [chatsOpen, setChatsOpen] = useState(() => {
+    try {
+      const v = localStorage.getItem('local-llm-chats-open')
+      return v === null ? true : v === '1'
+    } catch {
+      return true
+    }
+  })
+  const setChatsOpenPersist = useCallback((v: boolean) => {
+    setChatsOpen(v)
+    try {
+      localStorage.setItem('local-llm-chats-open', v ? '1' : '0')
+    } catch {
+      /* ignore */
+    }
+  }, [])
   const [refsOpen, setRefsOpen] = useState(false)
   const [location, setLocation] = useState<string>('')
   const [locating, setLocating] = useState(false)
@@ -869,7 +884,7 @@ export default function App() {
   const maxWidth = settings.chatLayout === 'compact' ? 'max-w-3xl' : 'max-w-4xl'
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex h-screen overflow-hidden">
       {/* background glow */}
       <div
         className="pointer-events-none fixed inset-0 -z-10"
@@ -880,7 +895,7 @@ export default function App() {
       />
       <ChatsPanel
         open={chatsOpen}
-        onClose={() => setChatsOpen(false)}
+        onClose={() => setChatsOpenPersist(false)}
         conversations={conversations}
         currentId={currentId}
         onOpenConversation={openConversation}
@@ -908,23 +923,21 @@ export default function App() {
         onClose={() => setSidebarOpen(false)}
       />
 
-      <div className="flex min-h-screen w-full flex-1 flex-col">
+      <div className="flex h-full min-w-0 flex-1 flex-col">
         {/* Floating top controls (no header bar) */}
         <div className="pointer-events-none sticky top-0 z-20">
           <div className="flex items-center justify-between px-3 py-2.5">
             <div className="pointer-events-auto flex items-center gap-1.5">
-              <button
-                onClick={() => setChatsOpen(true)}
-                className="flex items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3 py-1.5 text-[0.88rem] font-medium text-soft shadow-sm backdrop-blur hover:bg-surfacehover transition-colors"
-                title="Chats"
-              >
-                <Menu size={16} />
-                Chats
-              </button>
-              <span className="hidden items-center gap-1.5 px-1 text-[0.95rem] font-semibold text-app sm:flex">
-                <Sparkles size={16} className="text-brand-purple" />
-                Local LLM
-              </span>
+              {!chatsOpen && (
+                <button
+                  onClick={() => setChatsOpenPersist(true)}
+                  className="flex items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3 py-1.5 text-[0.88rem] font-medium text-soft shadow-sm backdrop-blur hover:bg-surfacehover transition-colors"
+                  title="Show chats"
+                >
+                  <Menu size={16} />
+                  Chats
+                </button>
+              )}
             </div>
             <div className="pointer-events-auto flex items-center gap-1.5">
               {backendDown && (
@@ -994,7 +1007,7 @@ export default function App() {
         />
 
         {/* messages */}
-        <main ref={scrollRef} className="flex-1 overflow-y-auto">
+        <main ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <div className={cnContainer(maxWidth)}>
             {messages.length === 0 && !streaming ? (
               <EmptyState model={settings.model} />
@@ -1024,7 +1037,7 @@ export default function App() {
         </main>
 
         {/* composer */}
-        <div className="sticky bottom-0 pt-2" style={{ background: 'linear-gradient(to top, var(--app-bg) 30%, color-mix(in srgb, var(--app-bg) 92%, transparent))' }}>
+        <div className="shrink-0 pt-2" style={{ background: 'linear-gradient(to top, var(--app-bg) 30%, color-mix(in srgb, var(--app-bg) 92%, transparent))' }}>
           <Composer
             onSend={handleSend}
             disabled={!settings.model}

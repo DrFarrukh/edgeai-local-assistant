@@ -452,8 +452,15 @@ async def chat(request: ChatRequest):
                 )
                 system_prompt = f"{system_prompt or ''}{deep_note}".strip()
             elif request.web_search:
-                tools = [WEB_SEARCH_TOOL]
+                tools = [WEB_SEARCH_TOOL, IMAGE_SEARCH_TOOL]
                 max_rounds = 3
+                image_note = (
+                    "\n\nIMAGES: When a concrete picture would genuinely help (a city skyline, landmark, "
+                    "product, map, or object), call `image_search` with a short visual phrase. Use it sparingly "
+                    "(at most 2-3 times) and skip it for abstract, personal, or sensitive topics. "
+                    "Do not add image URLs yourself."
+                )
+                system_prompt = f"{system_prompt or ''}{image_note}".strip()
             else:
                 tools = None
                 max_rounds = 1

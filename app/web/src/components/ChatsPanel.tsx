@@ -49,11 +49,15 @@ export function ChatsPanel({
 
   return (
     <>
-      {open && <div className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px]" onClick={onClose} />}
+      {/* Backdrop only on small screens (desktop is docked, no blur overlay) */}
+      {open && <div className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px] lg:hidden" onClick={onClose} />}
       <aside
         className={cn(
-          'fixed bottom-3 left-3 top-3 z-40 flex w-[280px] max-w-[88vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface/95 shadow-2xl shadow-black/25 backdrop-blur-xl transition-transform',
-          open ? 'translate-x-0' : '-translate-x-[calc(100%+1rem)]',
+          // Desktop: docked column in normal flow. Mobile: slide-over overlay.
+          'z-40 flex w-[280px] max-w-[88vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface/95 backdrop-blur-xl transition-transform',
+          'lg:static lg:h-[calc(100vh-1.25rem)] lg:mb-2 lg:mt-2 lg:ml-2 lg:shrink-0 lg:shadow-sm',
+          'max-lg:fixed max-lg:bottom-3 max-lg:left-3 max-lg:top-3 max-lg:shadow-2xl max-lg:shadow-black/25',
+          open ? 'translate-x-0' : 'max-lg:-translate-x-[calc(100%+1rem)] max-lg:pointer-events-none',
         )}
       >
         {/* Brand header */}
@@ -75,7 +79,8 @@ export function ChatsPanel({
           <button
             onClick={() => {
               onNewChat()
-              onClose()
+              // Docked on desktop stays open; slide-over on mobile closes.
+              if (window.matchMedia('(max-width: 1023px)').matches) onClose()
             }}
             className="flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-brand-blue to-brand-purple py-2.5 text-sm font-semibold text-white shadow-md shadow-brand-blue/20 hover:opacity-95 transition"
           >
@@ -125,7 +130,8 @@ export function ChatsPanel({
                     <button
                       onClick={() => {
                         onOpenConversation(c.id)
-                        onClose()
+                        // Docked on desktop stays open; slide-over on mobile closes.
+                        if (window.matchMedia('(max-width: 1023px)').matches) onClose()
                       }}
                       className="min-w-0 flex-1 truncate text-left"
                       title={c.title}
