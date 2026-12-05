@@ -75,7 +75,7 @@ try:
     if _plt.get_fignums():
         import io as _io, base64 as _b64
         _buf = _io.BytesIO()
-        _plt.savefig(_buf, format="png", dpi=110, bbox_inches="tight")
+        _plt.savefig(_buf, format="png", dpi=140, bbox_inches="tight")
         _plot_b64 = _b64.b64encode(_buf.getvalue()).decode("ascii")
         _plt.close("all")
 except Exception:

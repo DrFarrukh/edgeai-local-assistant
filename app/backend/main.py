@@ -763,6 +763,7 @@ async def chat(request: ChatRequest):
                 if tools and round_idx < max_rounds - 1:
                     stream_kwargs["tools"] = tools
 
+                buffered: list[str] = []
                 async for chunk in ollama.chat_stream(**stream_kwargs):
                     msg = chunk.get("message") or {}
                     if msg.get("content"):
@@ -772,8 +773,22 @@ async def chat(request: ChatRequest):
                     # Hold the final `done` marker if we still need to execute tool calls.
                     if chunk.get("done") and pending_tool_calls and round_idx < max_rounds - 1:
                         continue
+                    # Buffer content chunks; only stream them if this round turns
+                    # out to be the final answer (avoids duplicated preamble when
+                    # the model then makes a tool call and restates itself).
+                    if msg.get("content"):
+                        buffered.append(json.dumps(chunk) + "\n")
+                        continue
                     yield json.dumps(chunk) + "\n"
 
+                made_tool_calls = bool(pending_tool_calls) and round_idx < max_rounds - 1
+                if not made_tool_calls:
+                    # Final answer: flush the buffered prose now.
+                    for line in buffered:
+                        yield line
+                else:
+                    # This round only called tools; drop its preamble prose.
+                    assistant_content = ""
                 if not pending_tool_calls or round_idx >= max_rounds - 1:
                     break
 

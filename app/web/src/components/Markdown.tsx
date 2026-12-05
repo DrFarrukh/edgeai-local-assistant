@@ -9,6 +9,16 @@ import type { ImageResult } from '../lib/types'
 
 const mdComponents = {
   a: (props: React.ComponentProps<'a'>) => <a {...props} target="_blank" rel="noreferrer noopener" />,
+  // Collapse code blocks by default so scripts don't dominate the reply. The
+  // user can expand with one click (e.g. when they asked for code).
+  pre: (props: React.ComponentProps<'pre'>) => (
+    <details className="my-2 overflow-hidden rounded-xl border border-line bg-surface2">
+      <summary className="cursor-pointer select-none px-3 py-1.5 text-[0.8rem] font-medium text-muted hover:text-soft">
+        Show code
+      </summary>
+      <pre {...props} className="overflow-x-auto border-t border-line p-3 text-[0.85rem]" />
+    </details>
+  ),
 } as const
 
 function MdChunk({ text }: { text: string }) {
@@ -66,49 +76,72 @@ export function Markdown({
 function ImageRow({ images }: { images: ImageResult[] }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const scrollRight = () => scrollRef.current?.scrollBy({ left: 340, behavior: 'smooth' })
+
+  // Generated figures (data: URLs, e.g. matplotlib from run_code) render large;
+  // web photos render as a compact Gemini-style row.
+  const plots = images.filter((i) => i.url.startsWith('data:image'))
+  const photos = images.filter((i) => !i.url.startsWith('data:image'))
+
   return (
-    <div className="group/row relative my-3">
-      <div
-        ref={scrollRef}
-        className="flex snap-x gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {images.map((img, i) => (
-          <figure key={`${img.url}-${i}`} className="w-[150px] shrink-0 snap-start">
-            <a
-              href={img.source || img.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="block h-[150px] w-[150px] overflow-hidden rounded-2xl border border-line bg-surface2"
-              title={img.alt || img.url}
+    <div className="my-3 space-y-3">
+      {plots.map((img, i) => (
+        <figure key={`plot-${i}`} className="flex flex-col items-center">
+          <img
+            src={img.url}
+            alt={img.alt || 'Plot'}
+            className="max-h-[560px] w-full max-w-3xl rounded-2xl border border-line bg-white object-contain"
+          />
+          {img.alt && (
+            <figcaption className="mt-1.5 text-[0.8rem] italic text-muted">{img.alt}</figcaption>
+          )}
+        </figure>
+      ))}
+
+      {photos.length > 0 && (
+        <div className="group/row relative">
+          <div
+            ref={scrollRef}
+            className="flex snap-x gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {photos.map((img, i) => (
+              <figure key={`${img.url}-${i}`} className="w-[150px] shrink-0 snap-start">
+                <a
+                  href={img.source || img.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="block h-[150px] w-[150px] overflow-hidden rounded-2xl border border-line bg-surface2"
+                  title={img.alt || img.url}
+                >
+                  <img
+                    src={img.url}
+                    alt={img.alt || ''}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                    onError={(e) => {
+                      const f = e.currentTarget.closest('figure')
+                      if (f) (f as HTMLElement).style.display = 'none'
+                    }}
+                  />
+                </a>
+                <figcaption className="mt-1.5 line-clamp-2 text-[0.78rem] leading-snug text-muted">
+                  {img.alt || 'Image'}
+                  {img.credit && <span className="text-faint"> · {img.credit}</span>}
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+          {photos.length > 3 && (
+            <button
+              type="button"
+              onClick={scrollRight}
+              className="absolute right-1 top-[75px] hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-surface/95 text-soft shadow-md hover:bg-surfacehover group-hover/row:flex"
+              title="More images"
             >
-              <img
-                src={img.url}
-                alt={img.alt || ''}
-                loading="lazy"
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
-                onError={(e) => {
-                  const f = e.currentTarget.closest('figure')
-                  if (f) (f as HTMLElement).style.display = 'none'
-                }}
-              />
-            </a>
-            <figcaption className="mt-1.5 line-clamp-2 text-[0.78rem] leading-snug text-muted">
-              {img.alt || 'Image'}
-              {img.credit && <span className="text-faint"> · {img.credit}</span>}
-            </figcaption>
-          </figure>
-        ))}
-      </div>
-      {images.length > 3 && (
-        <button
-          type="button"
-          onClick={scrollRight}
-          className="absolute right-1 top-[75px] hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-surface/95 text-soft shadow-md hover:bg-surfacehover group-hover/row:flex"
-          title="More images"
-        >
-          ›
-        </button>
+              ›
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
