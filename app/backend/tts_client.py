@@ -1,0 +1,158 @@
+"""Text-to-speech via local Kokoro ONNX or Google Vertex AI Gemini TTS."""
+
+import asyncio
+import base64
+import io
+import os
+import re
+import wave
+from pathlib import Path
+from typing import Optional
+
+import httpx
+import numpy as np
+
+from .search_client import _get_vertex_access_token, _get_vertex_project
+
+DEFAULT_VERTEX_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+DEFAULT_TTS_SAMPLE_RATE = 24000
+DEFAULT_KOKORO_DIR = Path.home() / ".cache" / "kokoro-onnx"
+_kokoro_instance = None
+
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F1E0-\U0001F1FF"
+    "\U0001F300-\U0001F5FF"
+    "\U0001F600-\U0001F64F"
+    "\U0001F680-\U0001F6FF"
+    "\U0001F700-\U0001F77F"
+    "\U0001F780-\U0001F7FF"
+    "\U0001F800-\U0001F8FF"
+    "\U0001F900-\U0001F9FF"
+    "\U0001FA00-\U0001FAFF"
+    "\U00002600-\U000027BF"
+    "\U0000FE00-\U0000FE0F"
+    "\U0000200D"
+    "]+",
+    flags=re.UNICODE,
+)
+
+
+def clean_text_for_speech(text: str) -> str:
+    """Strip emojis and markdown punctuation so TTS reads natural prose."""
+    cleaned = _EMOJI_RE.sub("", text or "")
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+    cleaned = re.sub(r"[`*_~]+", "", cleaned)
+    cleaned = re.sub(r"^\s{0,3}#{1,6}\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _pcm16_to_wav(pcm_bytes: bytes, sample_rate: int = DEFAULT_TTS_SAMPLE_RATE) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+
+def _parse_sample_rate(mime_type: str) -> int:
+    match = re.search(r"rate=(\d+)", mime_type or "")
+    return int(match.group(1)) if match else DEFAULT_TTS_SAMPLE_RATE
+
+
+async def synthesize_vertex_tts(text: str, voice: str = "Aoede") -> bytes:
+    """Synthesize natural speech using Vertex AI Gemini TTS and return WAV bytes."""
+    project = await asyncio.to_thread(_get_vertex_project)
+    location = (
+        os.getenv("VERTEX_TTS_LOCATION", "").strip()
+        or os.getenv("VERTEX_LOCATION", "").strip()
+        or "global"
+    )
+    model = os.getenv("VERTEX_TTS_MODEL", "").strip() or DEFAULT_VERTEX_TTS_MODEL
+    host = "aiplatform.googleapis.com" if location == "global" else f"{location}-aiplatform.googleapis.com"
+    url = (
+        f"https://{host}/v1/projects/{project}/locations/{location}"
+        f"/publishers/google/models/{model}:generateContent"
+    )
+
+    payload = {
+        "contents": [{"role": "user", "parts": [{"text": text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice or "Aoede"}
+                }
+            },
+        },
+    }
+
+    token = await asyncio.to_thread(_get_vertex_access_token, False)
+    async with httpx.AsyncClient(timeout=60) as client:
+        response = await client.post(
+            url,
+            headers={"Authorization": f"Bearer {token}"},
+            json=payload,
+        )
+        if response.status_code == 401:
+            token = await asyncio.to_thread(_get_vertex_access_token, True)
+            response = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {token}"},
+                json=payload,
+            )
+        response.raise_for_status()
+        data = response.json()
+
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise RuntimeError("Vertex AI TTS returned no candidates")
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    for part in parts:
+        inline = part.get("inlineData") or {}
+        b64_audio = inline.get("data")
+        if b64_audio:
+            raw_bytes = base64.b64decode(b64_audio)
+            mime_type = inline.get("mimeType", "")
+            if "wav" in mime_type.lower():
+                return raw_bytes
+            return _pcm16_to_wav(raw_bytes, _parse_sample_rate(mime_type))
+
+    raise RuntimeError("Vertex AI TTS response contained no audio data")
+
+
+def _get_kokoro():
+    global _kokoro_instance
+    if _kokoro_instance is None:
+        from kokoro_onnx import Kokoro
+
+        model_dir = Path(os.getenv("KOKORO_MODEL_DIR", str(DEFAULT_KOKORO_DIR)))
+        model_path = model_dir / "kokoro-v1.0.onnx"
+        voices_path = model_dir / "voices-v1.0.bin"
+        if not model_path.exists() or not voices_path.exists():
+            raise RuntimeError(
+                f"Kokoro model files not found in {model_dir} "
+                "(expected kokoro-v1.0.onnx and voices-v1.0.bin)"
+            )
+        _kokoro_instance = Kokoro(str(model_path), str(voices_path))
+    return _kokoro_instance
+
+
+def _synthesize_kokoro_sync(text: str, voice: Optional[str] = "af_heart") -> bytes:
+    kokoro = _get_kokoro()
+    samples, sample_rate = kokoro.create(
+        text,
+        voice=voice or "af_heart",
+        speed=1.0,
+        lang="en-us",
+    )
+    pcm16 = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+    return _pcm16_to_wav(pcm16, int(sample_rate))
+
+
+async def synthesize_kokoro_tts(text: str, voice: Optional[str] = "af_heart") -> bytes:
+    """Synthesize natural speech 100% locally using Kokoro ONNX and return WAV bytes."""
+    return await asyncio.to_thread(_synthesize_kokoro_sync, text, voice)
