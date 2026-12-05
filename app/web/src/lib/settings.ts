@@ -21,7 +21,25 @@ export interface Settings {
   enableCloudModels: boolean
 }
 
-export const CTX_OPTIONS: ContextWindow[] = [4096, 8192, 12288, 14336, 16384, 32768, 65536, 131072]
+export const CTX_OPTIONS: ContextWindow[] = [32768, 65536, 131072]
+
+// Models that must always use a fixed context window (hardcoded). Currently the
+// 9b Qwen 3.5 build tops out reliably at 32k on this machine.
+export const MODEL_CTX_OVERRIDES: Record<string, ContextWindow> = {
+  'qwen3.5:9b': 32768,
+}
+
+/** Context options available for a model (drops anything above a hard cap). */
+export function ctxOptionsFor(model: string | undefined): ContextWindow[] {
+  const cap = model ? MODEL_CTX_OVERRIDES[model] : undefined
+  // A hard-capped model has exactly one (fixed) context size.
+  return cap ? [cap] : CTX_OPTIONS
+}
+
+/** The context window that must be used for a model, if it is capped. */
+export function forcedCtxFor(model: string | undefined): ContextWindow | undefined {
+  return model ? MODEL_CTX_OVERRIDES[model] : undefined
+}
 
 export const PREFERRED_MODEL = 'qwen35-9b-128k-iq4xs:latest'
 export const FALLBACK_MODEL = 'gemma4:e4b'
@@ -83,7 +101,7 @@ export const DEFAULT_SETTINGS: Settings = {
   model: '',
   systemPrompt: RECOMMENDED_SYSTEM_PROMPT,
   temperature: 0.7,
-  contextWindow: 16384,
+  contextWindow: 32768,
   thinkingEnabled: true,
   thinkLevel: 'low',
   webSearch: true,

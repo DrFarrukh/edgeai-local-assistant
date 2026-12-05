@@ -2,6 +2,14 @@
 
 A local, multi-turn chatbot with a Streamlit UI, FastAPI service, and Ollama's native streaming API. Models are discovered from Ollama at runtime. The app prefers `gemma4:e4b` when installed, otherwise it selects the first locally available model. Optional web search uses DDGS and does not require an API key, but does require internet access.
 
+## Hardware notes (8 GB VRAM)
+
+This build is tuned for a machine with **8 GB of VRAM**, which constrains context sizes and how many models can be resident at once:
+
+- **Context windows below 16k are removed** from the picker — they are too small for real conversations plus tool output.
+- **`qwen3.5:9b` is hard-capped to a 32k context window** (auto-selected for that model). Larger windows do not fit reliably in 8 GB on this build, so the picker shows only 32k for it.
+- **One large model at a time:** with each model taking ~100% of VRAM, only a single model can be resident. When a different model is needed (e.g. verifying a plot with the vision model `lfm3-vl`), the current one is offloaded first. Offloading also discards Ollama's prompt (KV) cache, so the next turn re-processes the prompt (slower first token — the conversation itself is never lost).
+
 ## Fedora / Linux setup
 
 ### 1. Install system prerequisites

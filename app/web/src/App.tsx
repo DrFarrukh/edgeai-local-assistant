@@ -18,7 +18,8 @@ import {
   unloadAllModels,
 } from './lib/api'
 import {
-  CTX_OPTIONS,
+  ctxOptionsFor,
+  forcedCtxFor,
   DEFAULT_SETTINGS,
   RECOMMENDED_SYSTEM_PROMPT,
   isCloudModel,
@@ -351,6 +352,17 @@ export default function App() {
       update('model', pickDefaultModel(displayedModels))
     }
   }, [displayedModels, settings.model, update])
+
+  // Some models require a fixed context window (e.g. qwen3.5:9b -> 32k).
+  useEffect(() => {
+    const forced = forcedCtxFor(settings.model)
+    if (forced && settings.contextWindow !== forced) {
+      update('contextWindow', forced)
+    } else if (!forced && (settings.contextWindow as number) < 32768) {
+      // Ctx options below 32k are removed; bump legacy low values up.
+      update('contextWindow', 32768)
+    }
+  }, [settings.model, settings.contextWindow, update])
 
   // ---- Capabilities + thinking options per model ----
   useEffect(() => {
@@ -1170,7 +1182,7 @@ export default function App() {
             autoSpeak={settings.ttsEnabled}
             onToggleAutoSpeak={(v) => update('ttsEnabled', v)}
             contextWindow={settings.contextWindow}
-            ctxOptions={CTX_OPTIONS}
+            ctxOptions={ctxOptionsFor(settings.model)}
             ctxUsed={lastCtxUsed}
             onSelectContext={(t) => update('contextWindow', t as Settings['contextWindow'])}
           />
