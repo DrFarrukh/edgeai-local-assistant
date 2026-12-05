@@ -103,11 +103,61 @@ export function stripMarkdownForSpeech(md: string): string {
   text = text.replace(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/gm, (_m, h) => `${String(h).replace(/[*_`]/g, '')}.`)
   text = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '') // list markers
   text = text.replace(/[*_~>]/g, '') // emphasis / blockquote marks
+  text = parensToClauses(text) // "(brain waves)" -> ", which are brain waves"
   // Collapse spaces but keep newlines so the speaker can split rows/sections.
   text = text.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim()
+  text = text.replace(/ +([.!?;:])/g, '$1') // no space before punctuation
   text = stripEmoji(text)
   text = spellAcronyms(text)
   return text
+}
+
+const PLURAL_HINT = /(?:[a-z]{2,}s|waves|signals|values|results|cells|nerves|muscles|electrodes)\b\.?$/i
+const ADVERB_RE = /^[a-z]+ly$/
+
+/**
+ * Turn parenthetical asides into natural spoken clauses so TTS doesn't stumble
+ * over brackets:
+ *   "the brain (brain waves)"        -> "the brain, which are brain waves"
+ *   "cortex (the brain)"             -> "cortex, which is the brain"
+ *   "seizures (e.g., epilepsy)"      -> "seizures, for example, epilepsy"
+ *   "X (i.e., Y)"                    -> "X, that is, Y"
+ *   "sensors (electrodes) are …"     -> "sensors, which are electrodes, are …"
+ * Plurality ("is"/"are") follows the parenthetical content; a single adverb
+ * ("(roughly)") is set off with commas.
+ */
+export function parensToClauses(text: string): string {
+  return text.replace(/(\s*)\(([^()]{1,120})\)(\s*)(\S*)/g, (
+    _m,
+    _pre: string,
+    innerRaw: string,
+    post: string,
+    following: string,
+  ) => {
+    const inner = innerRaw.trim()
+    if (!inner) return ' '
+    // "for example," / "that is," / "also known as"
+    let lead = ''
+    let rest = inner
+    if (/^(?:e\.g\.|eg\.?)\s*,?\s*/i.test(inner)) {
+      lead = 'for example, '
+      rest = inner.replace(/^(?:e\.g\.|eg\.?)\s*,?\s*/i, '')
+    } else if (/^(?:i\.e\.|ie\.?)\s*,?\s*/i.test(inner)) {
+      lead = 'that is, '
+      rest = inner.replace(/^(?:i\.e\.|ie\.?)\s*,?\s*/i, '')
+    } else if (/^(?:aka|a\.k\.a\.|also known as|also called)\b\s*/i.test(inner)) {
+      lead = 'also known as '
+      rest = inner.replace(/^(?:aka|a\.k\.a\.|also known as|also called)\b\s*/i, '')
+    }
+    // A lone adverb like "(roughly)" is set off with commas.
+    if (!lead && ADVERB_RE.test(inner)) return `, ${inner},${post || ' '}${following}`
+    // Choose is/are from the parenthetical content's plurality.
+    const plural = PLURAL_HINT.test(rest)
+    const clause = lead ? `, ${lead}${rest}` : `, which ${plural ? 'are' : 'is'} ${rest}`
+    // Close with a comma when the next token continues the same sentence.
+    const continues = following !== '' && !/^[.!?;:,)]/.test(following)
+    return `${clause}${continues ? ',' : ''}${post || ' '}${following}`
+  })
 }
 
 // Acronyms that should be spoken as a word, not spelled out letter-by-letter.

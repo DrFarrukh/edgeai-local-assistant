@@ -25,6 +25,31 @@ from .schemas import (
 
 logger = logging.getLogger(__name__)
 
+
+def _image_query(text: str) -> str:
+    """Turn a user question into a short visual search phrase.
+
+    'what is a cat and what is a dog' -> 'cat dog'
+    'show me the Eiffel Tower at night' -> 'Eiffel Tower night'
+    """
+    import re as _re
+
+    q = text.strip()
+    # Drop common question/filler openers.
+    q = _re.sub(
+        r"\b(?:what|who|where|when|why|how|is|are|was|were|a|an|the|please|can|could|you|tell|me|"
+        r"about|show|give|explain|describe|of|to|do|does|and)\b",
+        " ",
+        q,
+        flags=_re.IGNORECASE,
+    )
+    q = _re.sub(r"[^\w\s'-]", " ", q)  # strip punctuation
+    q = _re.sub(r"\s+", " ", q).strip()
+    # Keep it short — first ~6 meaningful words.
+    words = q.split()
+    q = " ".join(words[:6]) if words else text.strip()[:40]
+    return q or text.strip()[:40]
+
 app = FastAPI(title="Ollama Chat Backend")
 app.add_middleware(
     CORSMiddleware,
@@ -470,6 +495,21 @@ async def chat(request: ChatRequest):
 
             fetched_urls: set[str] = set()
             seen_image_urls: set[str] = set()
+            # When web search is on, always try to pull a few illustrative images
+            # for the user's question up front — independent of whether the model
+            # decides to call web_search/image_search. This is what makes images
+            # reliably appear in replies.
+            if request.web_search and last_user_message.strip():
+                try:
+                    img_query = _image_query(last_user_message)
+                    found = await search_images(img_query, max_results=3)
+                    found = [im for im in found if im.get("url")]
+                    if found:
+                        for im in found:
+                            seen_image_urls.add(im["url"])
+                        yield json.dumps({"search_images": found}) + "\n"
+                except Exception as exc:  # pragma: no cover - network dependent
+                    logger.warning("Upfront image search failed: %s", exc)
             for round_idx in range(max_rounds):
                 pending_tool_calls = []
                 assistant_content = ""

@@ -146,9 +146,12 @@ def clean_text_for_speech(text: str) -> str:
     cleaned = cleaned.replace("\u258c", "")  # streaming cursor ▌
     # Drop any leftover control/symbol noise that would be read aloud.
     cleaned = re.sub(r"[\u2500-\u25FF\u2B00-\u2BFF]+", "", cleaned)
+    # Turn "(brain waves)" into ", which are brain waves" so brackets aren't read.
+    cleaned = _parens_to_clauses(cleaned)
     # Collapse spaces/tabs but PRESERVE newlines as paragraph/row boundaries so
     # the speaker can insert natural pauses between rows and sections.
     cleaned = re.sub(r"[ \t]+", " ", cleaned)
+    cleaned = re.sub(r" +([.!?;:])", r"\1", cleaned)  # no space before punctuation
     cleaned = re.sub(r" *\n *", "\n", cleaned)
     cleaned = re.sub(r"\n{2,}", "\n", cleaned).strip()
     # Spell short all-caps acronyms letter-by-letter (EEG -> E E G) so TTS does
@@ -176,6 +179,49 @@ def _spell_acronyms(text: str) -> str:
         return " ".join(token)
 
     return re.sub(r"\b[A-Z]{2,5}\b", repl, text)
+
+
+_PLURAL_HINT = re.compile(
+    r"(?:[a-z]{2,}s|waves|signals|values|results|cells|nerves|muscles|electrodes)\b\.?$",
+    re.IGNORECASE,
+)
+_ADVERB_RE = re.compile(r"^[a-z]+ly$")
+
+
+def _parens_to_clauses(text: str) -> str:
+    """Convert parenthetical asides into natural spoken clauses.
+
+    "the brain (brain waves)"     -> "the brain, which are brain waves"
+    "cortex (the brain)"          -> "cortex, which is the brain"
+    "seizures (e.g., epilepsy) …" -> "seizures, for example, epilepsy, …"
+    "sensors (electrodes) are …"  -> "sensors, which are electrodes, are …"
+    """
+
+    def repl(m: "re.Match[str]") -> str:
+        inner = (m.group(2) or "").strip()
+        post = m.group(3) or ""
+        following = m.group(4) or ""
+        if not inner:
+            return " "
+        lead = ""
+        rest = inner
+        if re.match(r"^(?:e\.g\.|eg\.?)\s*,?\s*", inner, re.IGNORECASE):
+            lead = "for example, "
+            rest = re.sub(r"^(?:e\.g\.|eg\.?)\s*,?\s*", "", inner, flags=re.IGNORECASE)
+        elif re.match(r"^(?:i\.e\.|ie\.?)\s*,?\s*", inner, re.IGNORECASE):
+            lead = "that is, "
+            rest = re.sub(r"^(?:i\.e\.|ie\.?)\s*,?\s*", "", inner, flags=re.IGNORECASE)
+        elif re.match(r"^(?:aka|a\.k\.a\.|also known as|also called)\b\s*", inner, re.IGNORECASE):
+            lead = "also known as "
+            rest = re.sub(r"^(?:aka|a\.k\.a\.|also known as|also called)\b\s*", "", inner, flags=re.IGNORECASE)
+        if not lead and _ADVERB_RE.match(inner):
+            return ", {}, ,{}".format(inner, post or " ") + following
+        plural = bool(_PLURAL_HINT.search(rest))
+        clause = ", {}{}".format(lead, rest) if lead else ", which {} {}".format("are" if plural else "is", rest)
+        continues = bool(following) and not re.match(r"^[.!?;:,)]", following)
+        return "{}{}{}{}".format(clause, "," if continues else "", post or " ", following)
+
+    return re.sub(r"(\s*)\(([^()]{1,120})\)(\s*)(\S*)", repl, text)
 
 
 def _pcm16_to_wav(pcm_bytes: bytes, sample_rate: int = DEFAULT_TTS_SAMPLE_RATE) -> bytes:
