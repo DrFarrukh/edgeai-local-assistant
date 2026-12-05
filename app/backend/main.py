@@ -111,6 +111,48 @@ def _is_visual_query(text: str, image_query: str) -> bool:
     return False
 
 
+def _make_plan(text: str, *, web_search: bool, deep_research: bool, has_docs: bool) -> str | None:
+    """Compose a one-paragraph plan describing what the assistant is about to do.
+
+    Deterministic so the user always sees intent before any tool work, even if
+    the model forgets to state it.
+    """
+    t = (text or "").lower()
+    wants_plot = bool(re.search(r"\b(plot|graph|visuali[sz]e|shade|draw|chart)\b", t))
+    wants_math = bool(re.search(r"\b(solve|integral|area|derivative|differentiate|equation|roots?|compute|calculate)\b", t)) or bool(_MATH_EQ_RE.search(text or ""))
+    wants_weather = bool(_WEATHER_RE.search(text or ""))
+    wants_convert = bool(re.search(r"\b(convert|in (?:km|miles|kg|lbs?|celsius|fahrenheit|metres|meters))\b", t))
+    wants_date = bool(re.search(r"\b(days? (?:until|between|from)|what(?:'s| is) (?:the )?date|today)\b", t))
+
+    steps = []
+    if has_docs:
+        steps.append("check the uploaded documents")
+    if deep_research:
+        steps.append("research the web across multiple sources")
+    elif web_search and (re.search(r"\b(latest|current|today|news|price|weather|who won|2025|2026)\b", t) or wants_weather):
+        steps.append("search the web")
+    if wants_weather:
+        steps.append("fetch a live weather forecast")
+    if wants_math:
+        steps.append("compute the math exactly (sympy/Python)")
+    if wants_plot:
+        steps.append("generate the plot")
+    if wants_convert:
+        steps.append("convert the units")
+    if wants_date:
+        steps.append("check the date")
+
+    if not steps:
+        return None
+    # De-duplicate while preserving order.
+    uniq = list(dict.fromkeys(steps))
+    if len(uniq) == 1:
+        body = uniq[0]
+    else:
+        body = ", ".join(uniq[:-1]) + " and " + uniq[-1]
+    return f"Here's my plan: I'll {body}, then give you a clear, cited answer."
+
+
 _MATH_EQ_RE = re.compile(r"[a-zA-Z0-9\t \^\*\+\-/\(\)\.]+=[a-zA-Z0-9\t \^\*\+\-/\(\)\.]+")
 _MATH_FN_RE = re.compile(r"\b(?:y|f\(x\))\s*=\s*([a-zA-Z0-9\t \^\*\+\-/\(\)\.]+)")
 
@@ -606,7 +648,9 @@ RUN_CODE_TOOL = {
             "Run a short Python snippet (sympy/numpy/matplotlib available) in a sandbox. "
             "Returns its printed output and any LaTeX from `__result__`. If the code creates a "
             "matplotlib figure, it is shown to the user automatically (no need to save files). "
-            "Use for computations or plots that `solve_math`/`plot` can't express. No network/file access."
+            "Plotting tips: draw the FULL curve (e.g. both semicircles for a circle), use "
+            "plt.gca().set_aspect('equal'), sensible xlim/ylim so nothing floats off the curve, "
+            "and annotate points with their coordinates. No network/file access."
         ),
         "parameters": {
             "type": "object",
@@ -901,6 +945,9 @@ async def chat(request: ChatRequest):
                 "`convert` for units — never guess numbers or dates."
                 "\n- Present math results as LaTeX with $...$ or $$...$$. "
                 "Do NOT paste code/scripts unless the user explicitly asks to see the code."
+                "\n- VERIFIED RESULTS ARE FINAL: once a tool returns a numeric/LaTeX result, copy it "
+                "verbatim into your answer. If you later fix a plot, change ONLY the figure — never "
+                "re-derive or alter the verified number (even if a figure review flags an issue)."
             ).strip()
 
             fetched_urls: set[str] = set()
@@ -908,6 +955,21 @@ async def chat(request: ChatRequest):
             weather_done = False
             images_done = False
             plot_done = False
+            # Emit a short plan up front so the user knows what's coming before
+            # any tool work (search / code / plot / docs / weather).
+            if not is_cloud:
+                try:
+                    has_docs = await asyncio.to_thread(rag.has_documents)
+                except Exception:
+                    has_docs = False
+                plan = _make_plan(
+                    last_user_message,
+                    web_search=request.web_search,
+                    deep_research=request.deep_research,
+                    has_docs=has_docs,
+                )
+                if plan:
+                    yield json.dumps({"plan": plan}) + "\n"
             # Auto-ground on uploaded documents (NotebookLM-style): retrieve the
             # most relevant chunks and inject them as cited evidence.
             if not is_cloud and last_user_message.strip() and len(last_user_message) > 3:
@@ -1216,11 +1278,17 @@ async def chat(request: ChatRequest):
                                     logger.warning("Plot check failed: %s", exc)
                             parts = []
                             if latex:
-                                parts.append("LaTeX result: " + "; ".join(latex))
+                                parts.append(
+                                    "Verified result (do NOT recompute or alter): " + "; ".join(latex)
+                                )
                             if res.get("plot"):
                                 parts.append("A matplotlib figure was rendered and shown to the user.")
                             if plot_verdict:
-                                parts.append("Figure review: " + plot_verdict)
+                                parts.append(
+                                    "Figure review (applies ONLY to the plot's visual quality — "
+                                    "do NOT recompute or change any math or numbers, they are verified): "
+                                    + plot_verdict
+                                )
                             if res.get("output"):
                                 parts.append("Output:\n" + res["output"])
                             if res.get("error"):

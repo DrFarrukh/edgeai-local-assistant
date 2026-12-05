@@ -246,13 +246,16 @@ class OllamaClient:
         """
         instruction = (
             "You are a strict reviewer of a generated math/data figure. Compare the image "
-            "to the user's request and report visible problems only (do not invent data).\n"
-            "Check: (1) are the curves/shapes correct and recognizable (e.g. a circle must be "
-            "round, not an ellipse; axes sensible)? (2) is the specific region the user asked "
-            "to shade actually shaded? (3) are points/labels/title present as asked? "
-            "(4) is the overall figure complete and readable?\n"
+            "to the user's request and report VISUAL/PLOTTING problems only (do not invent data, "
+            "and do NOT re-check or question any numbers or math shown in the title/labels).\n"
+            "Check ONLY figure quality: (1) are the curves/shapes recognizable and complete "
+            "(e.g. a circle must be round AND fully drawn, not a half-circle unless asked)? "
+            "(2) is the specific region the user asked to shade actually shaded? (3) are points/"
+            "labels/legend/title present and placed as asked (not floating off the curve)? "
+            "(4) is the figure readable (sensible limits, equal aspect) and complete?\n"
             "Reply in two lines max. Start with 'OK:' if it looks correct, or 'ISSUE:' followed "
-            "by the concrete problem(s) and a one-line fix."
+            "by the concrete PLOTTING problem(s) and a one-line plotting fix. Never suggest "
+            "changing a computed number — the math is already verified."
             f"\n\nUser request: {request_text[:600]}"
         )
         payload = {

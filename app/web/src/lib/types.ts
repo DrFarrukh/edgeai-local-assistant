@@ -103,6 +103,9 @@ export interface MathChunk {
 export interface PlotCheckChunk {
   plot_check: string
 }
+export interface PlanChunk {
+  plan: string
+}
 export interface SearchErrorChunk {
   search_error: string
 }
@@ -133,6 +136,7 @@ export type ChatChunk =
   | PlotChunk
   | MathChunk
   | PlotCheckChunk
+  | PlanChunk
   | SearchErrorChunk
   | ErrorChunk
   | MessageChunk
