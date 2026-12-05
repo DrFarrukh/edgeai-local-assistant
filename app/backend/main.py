@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 from typing import Dict
 
 from fastapi import FastAPI, HTTPException
@@ -11,6 +12,7 @@ from .cloud_client import AISTUDIO_MODELS, VERTEX_MAAS_MODELS, stream_aistudio, 
 from .ollama_client import OllamaClient
 from .search_client import fetch_page, search_in_page, search_web
 from .image_search import search_images
+from .weather import get_weather
 from .stt_client import transcribe_audio
 from .tts_client import clean_text_for_speech, synthesize_kokoro_tts, synthesize_vertex_tts
 import httpx
@@ -49,6 +51,70 @@ def _image_query(text: str) -> str:
     words = q.split()
     q = " ".join(words[:6]) if words else text.strip()[:40]
     return q or text.strip()[:40]
+
+
+def _pick_best_image(candidates: list[dict], query: str) -> dict | None:
+    """Choose the single most relevant, complete-looking image for `query`.
+
+    Scores by how many query words appear in the title/alt text; penalizes
+    likely-irrelevant results (e.g. "fish" when the query is "cat").
+    """
+    if not candidates:
+        return None
+    qwords = [w.lower() for w in query.split() if len(w) >= 3]
+    best = None
+    best_score = -1.0
+    for im in candidates:
+        hay = f"{im.get('alt', '')} {im.get('credit', '')}".lower()
+        score = 0.0
+        for w in qwords:
+            if w in hay:
+                score += 2.0
+        # Prefer results whose title *starts with* the query term.
+        if qwords and hay.strip().startswith(qwords[0]):
+            score += 1.0
+        # Penalize clearly different subjects/words.
+        if any(bad in hay for bad in ("fish", "logo", "icon", "seal", "crest", "diagram", "map of")):
+            score -= 3.0
+        if score > best_score:
+            best_score = score
+            best = im
+    return best if best_score >= 0 else candidates[0]
+
+
+_WEATHER_RE = re.compile(
+    r"\b(?:weather|forecast|temperature|rain|raining|snow|sunny|cloudy|humidity|"
+    r"wind|storm|hot|cold|degrees)\b",
+    re.IGNORECASE,
+)
+# Words to ignore when extracting a place name from a weather question.
+_WEATHER_FILLER = {
+    "what", "whats", "what's", "is", "the", "will", "be", "how", "weather", "forecast",
+    "temperature", "temp", "today", "tomorrow", "tonight", "now", "current", "currently",
+    "in", "at", "for", "like", "it", "raining", "rain", "snow", "sunny", "cloudy", "hot",
+    "cold", "humidity", "wind", "storm", "degrees", "please", "tell", "me", "about",
+    "do", "does", "going", "to", "a", "an", "of", "and", "like", "what's", "how's", "hows",
+}
+
+
+def _detect_weather(text: str, location_note: str | None = None) -> str | None:
+    """If the message is a weather question, return a place name to query.
+
+    Extracts the city from the message; falls back to the location note.
+    """
+    import re as _re2
+
+    if not text or not _WEATHER_RE.search(text):
+        return None
+    # Prefer an explicit place after "in"/"at"/"for", else leftover non-filler words.
+    m = _re2.search(r"\b(?:in|at|for|of)\s+([A-Z][\w'-]+(?:\s+[A-Z][\w'-]+)*)", text, _re2.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    words = _re2.findall(r"[A-Za-z][\w'-]+", text)
+    cand = [w for w in words if w.lower() not in _WEATHER_FILLER]
+    if cand:
+        return " ".join(cand[:3])
+    return None
 
 app = FastAPI(title="Ollama Chat Backend")
 app.add_middleware(
@@ -495,19 +561,51 @@ async def chat(request: ChatRequest):
 
             fetched_urls: set[str] = set()
             seen_image_urls: set[str] = set()
+            # Weather: if the user asks about weather, fetch a live forecast and
+            # stream it as a rich card (keyless met.no, same source as GNOME).
+            weather_place = _detect_weather(last_user_message)
+            weather_summary = None
+            if weather_place:
+                try:
+                    w = await get_weather(weather_place)
+                    if w:
+                        yield json.dumps({"weather": w}) + "\n"
+                        # Give the model the same facts so its prose agrees.
+                        weather_summary = (
+                            f"Weather now in {w['place']}: {w['temp']}°C, {w['condition'].lower()}, "
+                            f"high {w['high']}°C, low {w['low']}°C, humidity {w['humidity']}%, "
+                            f"wind {w['wind']} km/h. Use these exact figures."
+                        )
+                        loop_messages.append({"role": "system", "content": weather_summary})
+                except Exception as exc:  # pragma: no cover - network dependent
+                    logger.warning("Weather fetch failed for %r: %s", weather_place, exc)
             # When web search is on, always try to pull a few illustrative images
             # for the user's question up front — independent of whether the model
             # decides to call web_search/image_search. This is what makes images
             # reliably appear in replies.
+            # When web search is on, pull ONE best illustrative image for the
+            # user's question up front — independent of whether the model calls
+            # web_search/image_search. This is what makes images reliably appear.
             if request.web_search and last_user_message.strip():
                 try:
                     img_query = _image_query(last_user_message)
-                    found = await search_images(img_query, max_results=3)
+                    found = await search_images(img_query, max_results=5)
                     found = [im for im in found if im.get("url")]
-                    if found:
-                        for im in found:
-                            seen_image_urls.add(im["url"])
-                        yield json.dumps({"search_images": found}) + "\n"
+                    best = _pick_best_image(found, img_query)
+                    if best:
+                        seen_image_urls.add(best["url"])
+                        yield json.dumps({"search_images": [best]}) + "\n"
+                        # Let the model know which picture is shown (text only, no
+                        # image tokens) so it can reference/caption it naturally.
+                        loop_messages.append({
+                            "role": "system",
+                            "content": (
+                                f"An illustrative image is shown to the user with this reply: "
+                                f"\"{best.get('alt') or img_query}\""
+                                + (f" ({best.get('credit')})" if best.get("credit") else "")
+                                + ". You may refer to it briefly; you do not need to describe it in detail."
+                            ),
+                        })
                 except Exception as exc:  # pragma: no cover - network dependent
                     logger.warning("Upfront image search failed: %s", exc)
             for round_idx in range(max_rounds):

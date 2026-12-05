@@ -1,8 +1,9 @@
 import { Volume2, Loader2, AudioLines, Globe } from 'lucide-react'
 import { Markdown } from './Markdown'
 import { ThinkingPanel } from './ThinkingPanel'
+import { WeatherCard } from './WeatherCard'
 import { base64ToDataUrl, formatStats } from '../lib/utils'
-import type { GenerationStats, ImageResult, Source } from '../lib/types'
+import type { GenerationStats, ImageResult, Source, WeatherData } from '../lib/types'
 
 export interface UIMessage {
   id: string
@@ -16,6 +17,7 @@ export interface UIMessage {
   steps?: string[]
   sources?: Source[]
   images?: ImageResult[]
+  weather?: WeatherData
   stats?: GenerationStats
   // TTS audio (blob URL) generated on demand
   audioUrl?: string
@@ -96,6 +98,8 @@ export function MessageBubble({
           seconds={message.thinkingSeconds}
         />
       )}
+
+      {message.weather && <WeatherCard data={message.weather} />}
 
       {message.content ? (
         <Markdown streaming={streaming} images={message.images}>

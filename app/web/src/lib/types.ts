@@ -64,6 +64,31 @@ export interface ImageResult {
   source: string
   credit?: string
 }
+
+export interface WeatherHour {
+  time: string
+  temp: number | null
+  group: string // clear | partly | cloudy | fog | drizzle | rain | snow | sleet | thunder
+  precip: number | null
+}
+export interface WeatherData {
+  place: string
+  region: string
+  country: string
+  temp: number | null
+  high: number
+  low: number
+  condition: string
+  group: string
+  humidity: number
+  wind: number
+  precip_now: number | null
+  hourly: WeatherHour[]
+  attribution: string
+}
+export interface WeatherChunk {
+  weather: WeatherData
+}
 export interface SearchErrorChunk {
   search_error: string
 }
@@ -90,6 +115,7 @@ export type ChatChunk =
   | SearchStatusChunk
   | SearchResultsChunk
   | SearchImagesChunk
+  | WeatherChunk
   | SearchErrorChunk
   | ErrorChunk
   | MessageChunk

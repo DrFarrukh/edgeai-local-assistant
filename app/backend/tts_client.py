@@ -93,8 +93,8 @@ def _short_header(header: str) -> str:
     words = s.split()
     if len(words) > 3:
         s = " ".join(words[:3])
-    if s and not re.match(r"^[A-Z0-9]{2,}", s):
-        s = s[0].lower() + s[1:]
+    if len(words) == 1 and s and not re.match(r"^[A-Z0-9]{2,}$", s):
+        s = s.lower()
     return s
 
 
@@ -111,7 +111,7 @@ def _row_to_sentence(headers: list[str], cells: list[str]) -> str:
         if not value:
             continue
         head = heads[k]
-        parts.append(f"For {head}: {value}." if head else f"{value}.")
+        parts.append(f"{head}: {value}." if head else f"{value}.")
     if not parts:
         return f"{label}." if label else ""
     return f"{label}. {' '.join(parts)}" if label else " ".join(parts)

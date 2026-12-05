@@ -231,16 +231,16 @@ export function Sidebar({
 
   return (
     <>
-      {open && <div className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px]" onClick={onClose} />}
+      {open && <div className="fixed inset-0 z-40 bg-black/40" onClick={onClose} />}
 
-      <aside
-        className={cn(
-          'fixed bottom-3 right-3 top-3 z-40 flex w-[330px] max-w-[88vw] flex-col overflow-y-auto rounded-3xl',
-          'border border-line bg-surface/95 shadow-2xl shadow-black/25 backdrop-blur-xl transition-transform',
-          open ? 'translate-x-0' : 'translate-x-[calc(100%+1rem)]',
-        )}
+      {open && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
+      <div
+        className="pointer-events-auto flex max-h-[85vh] w-[420px] max-w-[92vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl shadow-black/40 animate-fade-up"
+        role="dialog"
+        aria-modal="true"
       >
-        <div className="flex items-center justify-between rounded-t-3xl border-b border-line bg-gradient-to-r from-brand-purple/10 to-transparent px-4 pt-4 pb-3">
+        <div className="flex items-center justify-between border-b border-line bg-gradient-to-r from-brand-purple/10 to-transparent px-4 pt-4 pb-3">
           <div className="flex items-center gap-2">
             <SettingsIcon size={16} className="text-brand-purple" />
             <span className="text-sm font-semibold text-app">Settings</span>
@@ -263,7 +263,7 @@ export function Sidebar({
           </div>
         </div>
 
-        <div className="space-y-5 px-4 pb-8">
+        <div className="space-y-5 overflow-y-auto px-4 pb-8 pt-4">
           <>
               <Section title="Voice">
                 <Select
@@ -388,7 +388,9 @@ export function Sidebar({
               {unloadMsg && <div className="text-[0.84rem] text-muted">{unloadMsg}</div>}
             </>
         </div>
-      </aside>
+      </div>
+      </div>
+      )}
     </>
   )
 }

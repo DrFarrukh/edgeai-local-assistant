@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, MoreHorizontal, Pencil, Trash2, PanelLeftClose } from 'lucide-react'
+import { Plus, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings as SettingsIcon } from 'lucide-react'
 import type { Conversation } from '../lib/history'
 import { cn } from '../lib/utils'
 
@@ -12,6 +12,7 @@ interface Props {
   onDeleteConversation: (id: string) => void
   onRenameConversation: (id: string, title: string) => void
   onNewChat: () => void
+  onOpenSettings?: () => void
 }
 
 function bucketOf(ts: number): string {
@@ -35,6 +36,7 @@ export function ChatsPanel({
   onDeleteConversation,
   onRenameConversation,
   onNewChat,
+  onOpenSettings,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
@@ -178,6 +180,20 @@ export function ChatsPanel({
             </div>
           ))}
         </div>
+
+        {/* Footer: Settings (bottom-left) */}
+        {onOpenSettings && (
+          <div className="mt-auto border-t border-line px-2 py-2">
+            <button
+              onClick={onOpenSettings}
+              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-surfacehover hover:text-app transition-colors"
+              title="Settings"
+            >
+              <SettingsIcon size={16} />
+              Settings
+            </button>
+          </div>
+        )}
       </aside>
     </>
   )

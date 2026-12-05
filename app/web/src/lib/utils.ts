@@ -217,8 +217,8 @@ function shortHeader(h: string): string {
   // Keep it short: first up-to-3 words is plenty for a spoken label.
   const words = s.split(' ').filter(Boolean)
   if (words.length > 3) s = words.slice(0, 3).join(' ')
-  // Sentence-case-ish: lowercase if it's a normal phrase, but keep acronyms (EEG, EMG).
-  if (s && !/^[A-Z0-9]{2,}/.test(s)) s = s.charAt(0).toLowerCase() + s.slice(1)
+  // Lowercase only single-word phrases that aren't acronyms ("Primary Goal" stays as-is).
+  if (words.length === 1 && s && !/^[A-Z0-9]{2,}$/.test(s)) s = s.toLowerCase()
   return s
 }
 
@@ -228,19 +228,11 @@ export function tablesToProse(text: string): string {
   const lines = text.split('\n')
   const out: string[] = []
   let i = 0
-  let announced = false
   while (i < lines.length) {
     const line = lines[i]
     const next = lines[i + 1] ?? ''
     if (line.includes('|') && SEP_RE.test(next) && next.includes('-')) {
-      const rawHeaders = splitRow(line)
-      const heads = rawHeaders.map(shortHeader)
-      const dataHeads = heads.slice(1).filter(Boolean)
-      // Announce the comparison once so each row can use short column names.
-      if (!announced && dataHeads.length >= 2) {
-        out.push(`Comparing ${dataHeads[0]} and ${dataHeads[1]}.`)
-        announced = true
-      }
+      const heads = splitRow(line).map(shortHeader)
       i += 2
       while (i < lines.length && lines[i].includes('|') && !SEP_RE.test(lines[i])) {
         const cells = splitRow(lines[i])
@@ -248,13 +240,14 @@ export function tablesToProse(text: string): string {
           const vals = cells.map(cleanCell)
           while (vals.length < heads.length) vals.push('')
           const label = vals[0]
-          // Build "<label>. For <head1>: <v1>. For <head2>: <v2>." sentences.
+          // Row-major: "<label>. <head2>: <v2>. <head3>: <v3>."
+          // Never invent a column-comparison intro (tables can compare rows too).
           const parts: string[] = []
           for (let k = 1; k < heads.length; k++) {
             const value = (vals[k] ?? '').replace(/"/g, '').trim()
             if (!value) continue
             const head = heads[k]
-            parts.push(head ? `For ${head}: ${value}.` : `${value}.`)
+            parts.push(head ? `${head}: ${value}.` : `${value}.`)
           }
           if (parts.length) {
             out.push(label ? `${label}. ${parts.join(' ')}` : parts.join(' '))

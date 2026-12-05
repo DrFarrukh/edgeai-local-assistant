@@ -16,15 +16,15 @@ function MdChunk({ text }: { text: string }) {
   )
 }
 
-/** A responsive inline image (single or small grid) with graceful failure hiding. */
+/** A single inline image, shown complete (not cropped) with a caption. */
 function InlineImage({ img }: { img: ImageResult }) {
   return (
-    <figure className="my-4">
+    <figure className="my-2 flex flex-col items-center">
       <a
         href={img.source || img.url}
         target="_blank"
         rel="noreferrer noopener"
-        className="group block overflow-hidden rounded-[1.5rem] border border-line bg-surface2"
+        className="block max-w-full overflow-hidden rounded-[1.25rem] border border-line bg-surface2"
         title={img.alt || img.url}
       >
         <img
@@ -32,7 +32,7 @@ function InlineImage({ img }: { img: ImageResult }) {
           alt={img.alt || ''}
           loading="lazy"
           referrerPolicy="no-referrer"
-          className="max-h-[420px] w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+          className="max-h-[360px] w-auto max-w-full object-contain"
           onError={(e) => {
             const f = e.currentTarget.closest('figure')
             if (f) (f as HTMLElement).style.display = 'none'
@@ -40,11 +40,11 @@ function InlineImage({ img }: { img: ImageResult }) {
         />
       </a>
       {(img.alt || img.credit || img.source) && (
-        <figcaption className="mt-1.5 px-1 text-[0.82rem] italic text-muted">
+        <figcaption className="mt-1.5 max-w-full px-1 text-center text-[0.78rem] italic text-muted">
           {img.alt || 'Image'}
           {(img.credit || img.source) && (
             <>
-              {' '}
+              {' · '}
               <a
                 href={img.source}
                 target="_blank"
@@ -76,51 +76,39 @@ export function Markdown({
   images?: ImageResult[]
 }) {
   const blocks = useMemo(() => splitBlocks(children), [children])
-  const validImages = (images ?? []).slice(0, 6)
+  // Keep only the single best (first) image — one complete, relevant picture.
+  const image = (images ?? [])[0]
 
   // Streaming: render as one chunk so partial markdown doesn't break apart.
-  if (streaming || !validImages.length || blocks.length <= 1) {
+  if (streaming || !image || blocks.length <= 1) {
     return (
       <div className={streaming ? 'md-body streaming-cursor' : 'md-body'}>
         <MdChunk text={children} />
-        {!streaming && validImages.length > 0 && (
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {validImages.slice(0, 3).map((img, i) => (
-              <InlineImage key={i} img={img} />
-            ))}
+        {!streaming && image && (
+          <div className="mt-3">
+            <InlineImage img={image} />
           </div>
         )}
       </div>
     )
   }
 
-  // Insert images after 1st and 3rd content blocks, rest at the end.
-  const afterSlots: Record<number, ImageResult[]> = {}
-  const remaining = [...validImages]
-  const slotAfterFirst = remaining.splice(0, 1)
-  const slotAfterThird = remaining.splice(0, 2)
-  const tail = remaining
-  if (slotAfterFirst.length) afterSlots[0] = slotAfterFirst
-  if (slotAfterThird.length) afterSlots[2] = slotAfterThird
-
+  // Place the single image after the first content block.
   return (
     <div className="md-body">
       {blocks.map((block, i) => (
         <div key={i}>
           <MdChunk text={block} />
-          {afterSlots[i] && afterSlots[i].map((img, j) => <InlineImage key={j} img={img} />)}
+          {i === 0 && image && (
+            <div className="mt-3">
+              <InlineImage img={image} />
+            </div>
+          )}
         </div>
       ))}
-      {tail.length > 0 && (
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {tail.map((img, i) => (
-            <InlineImage key={i} img={img} />
-          ))}
-        </div>
-      )}
     </div>
-  )
-}
+  )}
+
 
 /** Split markdown into top-level blocks separated by blank lines, keeping
  *  fenced code blocks intact. */

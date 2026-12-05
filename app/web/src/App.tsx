@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Menu, Sparkles, WifiOff, Sun, Moon, Pause, Play, Square, Settings as SettingsIcon } from 'lucide-react'
+import { Menu, Sparkles, WifiOff, Sun, Moon, Pause, Play, Square } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { ChatsPanel } from './components/ChatsPanel'
 import { ReferencesDrawer } from './components/ReferencesDrawer'
@@ -32,6 +32,7 @@ import type {
   ImageResult,
   SearchProvider,
   Source,
+  WeatherData,
 } from './lib/types'
 import {
   fileToBase64,
@@ -159,6 +160,7 @@ export default function App() {
   const [liveThinking, setLiveThinking] = useState('')
   const [liveContent, setLiveContent] = useState('')
   const [liveImages, setLiveImages] = useState<ImageResult[]>([])
+  const [liveWeather, setLiveWeather] = useState<WeatherData | null>(null)
   const [lastCtxUsed, setLastCtxUsed] = useState(0)
 
   // ---- Chat history (persisted locally) ----
@@ -204,6 +206,7 @@ export default function App() {
       setLiveThinking('')
       setLiveSteps([])
       setLiveImages([])
+      setLiveWeather(null)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -553,6 +556,7 @@ export default function App() {
       setLiveThinking('')
       setLiveContent('')
       setLiveImages([])
+      setLiveWeather(null)
       setSidebarOpen(false)
 
       // Start streaming TTS if enabled.
@@ -581,6 +585,7 @@ export default function App() {
       let steps: string[] = []
       let sources: Source[] = []
       let images: ImageResult[] = []
+      let weather: WeatherData | undefined
       let stats: GenerationStats | undefined
       let thinkStart = 0
       let thinkEnd = 0
@@ -609,6 +614,9 @@ export default function App() {
                 }
               }
               setLiveImages([...images])
+            } else if ('weather' in chunk) {
+              weather = chunk.weather
+              setLiveWeather(chunk.weather)
             } else if ('search_error' in chunk) {
               steps = [...steps, `⚠️ ${chunk.search_error}`]
               setLiveSteps(steps)
@@ -682,6 +690,7 @@ export default function App() {
           steps: steps.length ? steps : undefined,
           sources: sources.length ? sources : undefined,
           images: images.length ? images : undefined,
+          weather: weather,
           stats,
         }
         setMessages((prev) => [...prev, assistant])
@@ -689,6 +698,7 @@ export default function App() {
         setLiveSteps([])
         setLiveThinking('')
         setLiveContent('')
+        setLiveWeather(null)
         setLiveImages([])
         abortRef.current = null
       }
@@ -832,6 +842,7 @@ export default function App() {
     setLiveThinking('')
     setLiveSteps([])
     setLiveImages([])
+    setLiveWeather(null)
     setConversationUrl(null, 'push')
   }, [])
 
@@ -847,6 +858,7 @@ export default function App() {
     setLiveThinking('')
     setLiveSteps([])
     setLiveImages([])
+    setLiveWeather(null)
     setSidebarOpen(false)
     setConversationUrl(id, 'push')
   }, [])
@@ -918,6 +930,7 @@ export default function App() {
         thinking: liveThinking,
         steps: liveSteps,
         images: liveImages.length ? liveImages : undefined,
+        weather: liveWeather ?? undefined,
       }
     : null
 
@@ -955,6 +968,7 @@ export default function App() {
         onDeleteConversation={deleteConversation}
         onRenameConversation={renameConversation}
         onNewChat={onNewChat}
+        onOpenSettings={() => setSidebarOpen(true)}
       />
       <Sidebar
         settings={settings}
@@ -993,13 +1007,6 @@ export default function App() {
                   <WifiOff size={12} /> offline
                 </span>
               )}
-              <button
-                onClick={() => setSidebarOpen(true)}
-                className="rounded-full border border-line bg-surface/90 p-2 text-muted shadow-sm backdrop-blur hover:bg-surfacehover hover:text-app transition-colors"
-                title="Settings"
-              >
-                <SettingsIcon size={17} />
-              </button>
               <button
                 onClick={toggleTheme}
                 className="rounded-full border border-line bg-surface/90 p-2 text-muted shadow-sm backdrop-blur hover:bg-surfacehover hover:text-app transition-colors"
