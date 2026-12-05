@@ -24,6 +24,12 @@ export function ThinkingPanel({ steps, thinking, active, seconds, defaultOpen = 
       ? `Thought for ${seconds} second${seconds === 1 ? '' : 's'}`
       : 'Thought process'
 
+  // While collapsed and still thinking, show only the last few lines (fast,
+  // auto-scrolling preview). Expanding shows the full trace.
+  const fullText = [steps.join('\n'), thinking].filter(Boolean).join('\n\n').trim()
+  const previewLines = fullText.split('\n').filter((l) => l.trim())
+  const tail = previewLines.slice(-3).join('\n')
+
   return (
     <div className="mb-2">
       <button
@@ -40,10 +46,12 @@ export function ThinkingPanel({ steps, thinking, active, seconds, defaultOpen = 
         <ChevronDown size={14} className={cn('transition-transform', open && 'rotate-180')} />
       </button>
 
-      {/* Live current activity, shown even when collapsed. */}
-      {active && !open && steps.length > 0 && (
-        <div className="ml-1 mt-1 border-l-2 border-line pl-3">
-          <SearchLine text={steps[steps.length - 1]} active />
+      {/* Collapsed + active: show just the latest 3 lines, scrolling fast. */}
+      {active && !open && (
+        <div className="mt-1 ml-1 max-h-[4.6rem] overflow-hidden border-l-2 border-line pl-3">
+          <div className="whitespace-pre-wrap break-words text-[0.82rem] leading-snug text-muted">
+            {tail || 'Working…'}
+          </div>
         </div>
       )}
 
@@ -57,7 +65,7 @@ export function ThinkingPanel({ steps, thinking, active, seconds, defaultOpen = 
             </div>
           )}
           {thinking.trim() && (
-            <div className="mt-1 text-sm text-soft">
+            <div className="mt-1 max-h-[45vh] overflow-y-auto text-sm text-soft">
               <Markdown>{thinking}</Markdown>
             </div>
           )}
