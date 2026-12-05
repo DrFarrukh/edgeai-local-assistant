@@ -476,17 +476,22 @@ def test_clean_text_turns_table_into_natural_sentence():
     from app.backend.tts_client import clean_text_for_speech
 
     md = (
-        "| Category | Key Concept | Details & Function | Primary Applications |\n"
-        "|---|---|---|---|\n"
-        '| Data Stream | The "Streaming" Component | Refers to real-time signals [1, 6]. | '
-        "Instant control of devices. |\n"
+        "| Feature | Traditional EMG | Streaming EMG |\n"
+        "|---|---|---|\n"
+        "| Timing | Recorded first, analyzed later | Captured and analyzed instantly |\n"
+        "| Latency | High delay | Minimal to zero delay [1] |\n"
     )
     spoken = clean_text_for_speech(md)
     assert "|" not in spoken
-    assert "Data Stream." in spoken
-    assert 'the key concept is "The Streaming Component"' in spoken
-    assert 'the primary applications is "Instant control of devices"' in spoken
-    assert "[1, 6]" not in spoken
+    # Each row is its own line so the speaker can pause between them.
+    rows = spoken.split("\n")
+    assert len(rows) == 2
+    assert rows[0].startswith("Timing:")
+    assert "Recorded first, analyzed later" in rows[0]
+    assert "whereas Streaming EMG" in rows[0]
+    assert "Captured and analyzed instantly" in rows[0]
+    assert "Latency:" in rows[1]
+    assert "[1]" not in spoken
 
 
 @pytest.mark.asyncio

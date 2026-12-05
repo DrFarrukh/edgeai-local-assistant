@@ -14,6 +14,13 @@ export class TtsPlayer {
   private sources = new Set<AudioBufferSourceNode>()
   private paused = false
   private pausedAt = 0
+  private scheduled = 0
+  private endedCb: (() => void) | null = null
+
+  /** Called when all buffered audio has finished playing. */
+  onEnded(cb: (() => void) | null) {
+    this.endedCb = cb
+  }
 
   private ensureCtx(): AudioContext {
     if (!this.ctx) {
@@ -25,7 +32,7 @@ export class TtsPlayer {
   }
 
   /** Enqueue a base64-encoded WAV chunk for gapless playback. */
-  async enqueue(base64: string): Promise<void> {
+  async enqueue(base64: string, gapAfter = 0): Promise<void> {
     try {
       const ctx = this.ensureCtx()
       const bytes = base64ToBytes(base64)
@@ -38,6 +45,7 @@ export class TtsPlayer {
         return
       }
       this.schedule(buffer)
+      if (gapAfter > 0) this.silence(gapAfter)
     } catch {
       /* ignore undecodable chunk */
     }
@@ -54,7 +62,23 @@ export class TtsPlayer {
     src.start(startAt)
     this.playhead = startAt + buffer.duration
     this.sources.add(src)
-    src.onended = () => this.sources.delete(src)
+    this.scheduled += 1
+    const done = () => {
+      this.sources.delete(src)
+      this.scheduled = Math.max(0, this.scheduled - 1)
+      if (this.scheduled === 0 && this.held.length === 0 && !this.paused) {
+        this.playhead = 0
+        this.endedCb?.()
+      }
+    }
+    src.onended = done
+  }
+
+  /** Reserve `seconds` of silence at the current playhead (adds a pause/gap). */
+  silence(seconds: number) {
+    if (this.paused) return
+    const ctx = this.ensureCtx()
+    this.playhead = Math.max(ctx.currentTime + 0.05, this.playhead) + Math.max(0, seconds)
   }
 
   pause() {
@@ -91,6 +115,7 @@ export class TtsPlayer {
     this.sources.clear()
     this.held = []
     this.pending = 0
+    this.scheduled = 0
     this.playhead = 0
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume()

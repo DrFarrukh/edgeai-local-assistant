@@ -88,25 +88,29 @@ def _row_to_sentence(headers: list[str], cells: list[str]) -> str:
     heads = [_clean_cell(h) for h in headers]
     vals += [""] * (len(heads) - len(vals))
     label = vals[0]
-    parts: list[str] = []
-    # First cell is the row label; remaining cells are described via their header.
-    for idx in range(1, len(heads)):
-        value = vals[idx] if idx < len(vals) else ""
-        if not value:
-            continue
-        value = value.replace('"', "")  # avoid nested/broken quotes
-        header = heads[idx].lower()
-        # Read headers that already start with "the/its/…" naturally.
-        lead = "" if header.startswith(("the ", "its ", "this ")) else "the "
-        parts.append(f'{lead}{header} is "{value}"')
-    if not label and not parts:
-        return ""
-    prefix = f"{label}. " if label else ""
-    if not parts:
-        return prefix.strip()
-    sentence = ". ".join(parts)
-    # Capitalize the first header phrase for a natural sentence start.
-    return f"{prefix}{sentence}."
+    pairs = [(heads[k], vals[k]) for k in range(1, len(heads)) if vals[k]]
+    if not pairs:
+        return f"{label}." if label else ""
+
+    def norm(text: str) -> str:
+        return text.replace('"', "").strip()
+
+    # Two-or-more data columns that look like a comparison of several options
+    # (e.g. "Traditional EMG" vs "Streaming EMG", or "Before" vs "After").
+    if len(pairs) >= 2:
+        clauses = [f"{norm(h)} — {norm(v)}" for h, v in pairs]
+        body = clauses[0] + "".join(f"; whereas {c}" for c in clauses[1:])
+    else:
+        body = norm(pairs[0][1])
+
+    if label:
+        return f"{label}: {body}."
+    return f"{body}."
+
+
+def _row_label_and_values(cells: list[str]) -> tuple[str, list[str]]:
+    vals = [_clean_cell(c) for c in cells]
+    return (vals[0] if vals else ""), vals[1:]
 
 
 def clean_text_for_speech(text: str) -> str:
@@ -128,7 +132,11 @@ def clean_text_for_speech(text: str) -> str:
     cleaned = cleaned.replace("\u258c", "")  # streaming cursor ▌
     # Drop any leftover control/symbol noise that would be read aloud.
     cleaned = re.sub(r"[\u2500-\u25FF\u2B00-\u2BFF]+", "", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    # Collapse spaces/tabs but PRESERVE newlines as paragraph/row boundaries so
+    # the speaker can insert natural pauses between rows and sections.
+    cleaned = re.sub(r"[ \t]+", " ", cleaned)
+    cleaned = re.sub(r" *\n *", "\n", cleaned)
+    cleaned = re.sub(r"\n{2,}", "\n", cleaned).strip()
     # If nothing but punctuation/symbols remain, return empty (caller skips it).
     if not re.search(r"[^\W\d_]", cleaned) and not re.search(r"\d", cleaned):
         return ""

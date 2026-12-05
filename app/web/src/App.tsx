@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Menu, Sparkles, WifiOff, Sun, Moon } from 'lucide-react'
+import { Menu, Sparkles, WifiOff, Sun, Moon, Pause, Play, Square } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { Composer, type PendingAttachment } from './components/Composer'
 import { MessageBubble, type UIMessage } from './components/MessageBubble'
@@ -196,9 +196,58 @@ export default function App() {
   const ttsPlayerRef = useRef<TtsPlayer | null>(null)
   if (!ttsPlayerRef.current) ttsPlayerRef.current = new TtsPlayer()
 
+  // Unified "something is speaking" state for the floating play/stop control.
+  // source: 'auto' (streaming auto-speak) or 'listen' (one-shot player).
+  const [speaking, setSpeaking] = useState<null | { source: 'auto' | 'listen' }>(null)
+  const listenAudioRef = useRef<HTMLAudioElement | null>(null)
+  // Track the message whose Listen audio is currently showing, so we can clear
+  // its "speaking" spinner if the user stops via the floating control.
+  const listenMsgRef = useRef<string | null>(null)
+
   const playTtsChunk = useCallback((b64: string) => {
-    void ttsPlayerRef.current?.enqueue(b64)
+    // Add a short pause after each chunk so sentences/table rows have a
+    // natural gap instead of running together.
+    void ttsPlayerRef.current?.enqueue(b64, 0.45)
   }, [])
+
+  // When auto-speak finishes naturally, clear the floating control.
+  useEffect(() => {
+    ttsPlayerRef.current?.onEnded(() => {
+      setSpeaking((s) => (s?.source === 'auto' ? null : s))
+    })
+    return () => ttsPlayerRef.current?.onEnded(null)
+  }, [])
+
+  // Stop whatever is currently speaking (floating control / Stop button).
+  const stopSpeaking = useCallback(() => {
+    ttsPlayerRef.current?.stop()
+    if (listenAudioRef.current) {
+      listenAudioRef.current.pause()
+      listenAudioRef.current.currentTime = 0
+    }
+    const msgId = listenMsgRef.current
+    if (msgId) {
+      setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, speaking: false } : m)))
+      listenMsgRef.current = null
+    }
+    setSpeaking(null)
+    setTtsPaused(false)
+  }, [])
+
+  const [ttsPaused, setTtsPaused] = useState(false)
+  const togglePause = useCallback(() => {
+    const player = ttsPlayerRef.current
+    if (!player) return
+    if (ttsPaused) {
+      player.resume()
+      listenAudioRef.current?.play().catch(() => {})
+      setTtsPaused(false)
+    } else {
+      player.pause()
+      listenAudioRef.current?.pause()
+      setTtsPaused(true)
+    }
+  }, [ttsPaused])
 
   // ---- Build wire messages ----
   const toWireMessages = (msgs: UIMessage[]): ChatMessage[] =>
@@ -316,6 +365,11 @@ export default function App() {
       if (settings.ttsEnabled) {
         // Stop any playback from a previous reply so streams never overlap.
         ttsPlayerRef.current?.stop()
+        // Stop any lingering Listen one-shot too.
+        if (listenAudioRef.current) {
+          listenAudioRef.current.pause()
+          listenAudioRef.current.currentTime = 0
+        }
         const id = uid()
         ttsStream.current = createSpeechStream(id, {
           onAudio: playTtsChunk,
@@ -409,6 +463,8 @@ export default function App() {
             (s) => /[\p{L}]/u.test(s),
           )
           void (async () => {
+            if (!sentences.length) return
+            setSpeaking({ source: 'auto' })
             for (const sentence of sentences) {
               await stream.enqueue(sentence.slice(0, 4096), false, settings.ttsVoice, voiceToProvider(settings.ttsVoice))
             }
@@ -476,17 +532,59 @@ export default function App() {
     return URL.createObjectURL(blob)
   }, [])
 
-  // "Listen" builds a Streamlit-style visible audio player on the message.
+  // "Listen" plays the reply through the shared gapless player (so the floating
+  // play/stop control is linked and rows get natural gaps) and also stores a
+  // blob URL for a replayable Streamlit-style audio bar.
   const handleSpeak = useCallback(
     async (messageId: string, text: string) => {
       setMessages((prev) =>
         prev.map((m) => (m.id === messageId ? { ...m, speaking: true, audioError: undefined } : m)),
       )
+      const player = ttsPlayerRef.current
+      player?.stop()
+      setTtsPaused(false)
       try {
-        const url = await synthesizeBlob(settings.ttsVoice, text)
-        setMessages((prev) =>
-          prev.map((m) => (m.id === messageId ? { ...m, audioUrl: url, speaking: false } : m)),
-        )
+        const spoken = stripMarkdownForSpeech(text)
+        const { ready } = popCompleteSentences(spoken + '\n')
+        const sentences = (ready.length ? ready : spoken ? [spoken] : []).filter((s) => /[\p{L}]/u.test(s))
+        if (!sentences.length) throw new Error('Nothing to speak')
+
+        // Kick off blob generation for the replay bar (non-blocking).
+        synthesizeBlob(settings.ttsVoice, text)
+          .then((url) =>
+            setMessages((prev) =>
+              prev.map((m) => (m.id === messageId ? { ...m, audioUrl: url, speaking: false } : m)),
+            ),
+          )
+          .catch(() => {})
+
+        // Stream sentences through the gapless player with gaps + linked control.
+        const provider = voiceToProvider(settings.ttsVoice)
+        const model = provider === 'ollama' ? 'lfm3-omni:latest' : 'gemini-2.5-flash-preview-tts'
+        const voice = settings.ttsVoice
+        setSpeaking({ source: 'listen' })
+        void (async () => {
+          for (const sentence of sentences) {
+            try {
+              const res = await fetch(`${API_BASE}/speech`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ provider, voice, model, input: sentence.slice(0, 4096) }),
+              })
+              if (!res.ok) continue
+              const blob = await res.blob()
+              const b64 = await blob.arrayBuffer().then((buf) => {
+                let bin = ''
+                const bytes = new Uint8Array(buf)
+                for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+                return btoa(bin)
+              })
+              await player?.enqueue(b64, 0.45)
+            } catch {
+              /* skip failed sentence */
+            }
+          }
+        })()
       } catch {
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? { ...m, speaking: false, audioError: true } : m)),
@@ -611,6 +709,29 @@ export default function App() {
             </div>
           </div>
         </header>
+
+        {/* Gemini-style floating play/pause + stop control while speaking */}
+        {speaking && (
+          <div className="fixed right-4 top-14 z-50 flex items-center gap-1 rounded-full border border-line bg-surface/95 px-1.5 py-1 shadow-lg shadow-black/30 backdrop-blur-xl animate-fade-up">
+            <span className="search-spark mx-1" />
+            <button
+              type="button"
+              onClick={togglePause}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-app hover:bg-surfacehover transition-colors"
+              title={ttsPaused ? 'Resume' : 'Pause'}
+            >
+              {ttsPaused ? <Play size={15} fill="currentColor" /> : <Pause size={15} fill="currentColor" />}
+            </button>
+            <button
+              type="button"
+              onClick={stopSpeaking}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-red-400 hover:bg-red-500/15 transition-colors"
+              title="Stop speaking"
+            >
+              <Square size={13} fill="currentColor" />
+            </button>
+          </div>
+        )}
 
         {/* messages */}
         <main ref={scrollRef} className="flex-1 overflow-y-auto">

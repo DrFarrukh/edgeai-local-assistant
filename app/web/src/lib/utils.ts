@@ -102,7 +102,8 @@ export function stripMarkdownForSpeech(md: string): string {
   text = text.replace(/^\s{0,3}#{1,6}\s+/gm, '') // headings
   text = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '') // list markers
   text = text.replace(/[*_~>]/g, '') // emphasis / blockquote marks
-  text = text.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim()
+  // Collapse spaces but keep newlines so the speaker can split rows/sections.
+  text = text.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim()
   return text
 }
 
@@ -142,17 +143,21 @@ export function tablesToProse(text: string): string {
           const heads = headers.map(cleanCell)
           while (vals.length < heads.length) vals.push('')
           const label = vals[0]
-          const parts: string[] = []
+          const pairs: [string, string][] = []
           for (let k = 1; k < heads.length; k++) {
             const value = (vals[k] ?? '').replace(/"/g, '')
-            if (!value) continue
-            const header = heads[k].toLowerCase()
-            const lead = /^(the|its|this) /.test(header) ? '' : 'the '
-            parts.push(`${lead}${header} is "${value}"`)
+            if (value) pairs.push([heads[k], value])
           }
-          const prefix = label ? `${label}. ` : ''
-          if (parts.length) out.push(`${prefix}${parts.join('. ')}.`)
-          else if (label) out.push(`${label}.`)
+          if (pairs.length >= 2) {
+            // Comparison table: "Label: Col A — v1; whereas Col B — v2."
+            const clauses = pairs.map(([h, v]) => `${h} — ${v}`)
+            const body = clauses[0] + clauses.slice(1).map((c) => `; whereas ${c}`).join('')
+            out.push(label ? `${label}: ${body}.` : `${body}.`)
+          } else if (pairs.length === 1) {
+            out.push(label ? `${label}: ${pairs[0][1]}.` : `${pairs[0][1]}.`)
+          } else if (label) {
+            out.push(`${label}.`)
+          }
         }
         i += 1
       }
