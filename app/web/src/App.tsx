@@ -1049,6 +1049,11 @@ export default function App() {
             location={location}
             locating={locating}
             onUseLocation={requestLocation}
+            webSearch={settings.webSearch}
+            onToggleWebSearch={(v) => update('webSearch', v)}
+            thinkingEnabled={settings.thinkingEnabled}
+            thinkingSupported={thinkingSupported}
+            onToggleThinking={(v) => update('thinkingEnabled', v)}
           />
         </div>
       </div>
@@ -1069,7 +1074,7 @@ function EmptyState({ model }: { model: string }) {
       <h1 className="text-2xl font-semibold text-app">How can I help you today?</h1>
       <p className="mt-2 max-w-md text-sm text-muted">
         {model
-          ? `Chatting with ${model}. Enable web search or deep research in settings for up-to-date answers.`
+          ? `Chatting with ${model}. Search and DeepThink are on — toggle them below or open settings for more.`
           : 'Select a model in settings to get started.'}
       </p>
     </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus, ChevronDown, Check, MapPin } from 'lucide-react'
+import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus, ChevronDown, Check, MapPin, Globe, Atom } from 'lucide-react'
 import { isAudioFile, float32ToWav, blobToBase64 } from '../lib/utils'
 import { transcribeAudio } from '../lib/api'
 
@@ -21,6 +21,12 @@ interface ComposerProps {
   location?: string
   locating?: boolean
   onUseLocation?: () => void
+  // DeepSeek-style inline mode toggles
+  webSearch?: boolean
+  onToggleWebSearch?: (v: boolean) => void
+  thinkingEnabled?: boolean
+  thinkingSupported?: boolean
+  onToggleThinking?: (v: boolean) => void
 }
 
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/webm'
@@ -36,6 +42,11 @@ export function Composer({
   location,
   locating,
   onUseLocation,
+  webSearch,
+  onToggleWebSearch,
+  thinkingEnabled,
+  thinkingSupported = true,
+  onToggleThinking,
 }: ComposerProps) {
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
@@ -307,23 +318,14 @@ export function Composer({
           ))}
         </div>
       )}
-      {/* Gemini-style single rounded pill */}
-      <div className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-1.5 shadow-lg shadow-black/20 focus-within:border-brand-blue/40">
+      {/* DeepSeek-style rounded input box: message area on top, control row below */}
+      <div className="rounded-[1.6rem] border border-line bg-surface px-3 pb-2.5 pt-1 shadow-lg shadow-black/20 focus-within:border-brand-blue/40">
         <input ref={fileRef} type="file" accept={ACCEPT} multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
         <input ref={audioInputRef} type="file" accept="audio/*" hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
 
-        <button
-          type="button"
-          onClick={() => fileRef.current?.click()}
-          disabled={disabled}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-40"
-          title="Add files (image / audio)"
-        >
-          <Plus size={20} />
-        </button>
-
+        {/* Message area */}
         {recording ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
+          <div className="flex min-w-0 items-center gap-2 px-1.5 pt-3">
             <canvas ref={canvasRef} width={240} height={26} className="h-[26px] min-w-0 flex-1" />
             <span className="shrink-0 font-mono text-xs text-red-400">
               {Math.floor(recordSecs / 60)}:{(recordSecs % 60).toString().padStart(2, '0')}
@@ -337,96 +339,149 @@ export function Composer({
             onKeyDown={onKeyDown}
             rows={1}
             disabled={disabled}
-            placeholder="Ask anything, or attach an image / audio…"
-            className="max-h-[200px] min-w-0 flex-1 resize-none bg-transparent py-2 text-[1rem] text-soft placeholder:text-faint outline-none disabled:opacity-50"
+            placeholder="Message Local LLM"
+            className="max-h-[200px] min-h-[52px] w-full resize-none bg-transparent px-1.5 pt-3 pb-1 text-[1rem] text-soft placeholder:text-faint outline-none disabled:opacity-50"
           />
         )}
 
-        {/* Compact model picker (Gemini "Hydrogen ⌄" style) */}
-        {!recording && models && models.length > 0 && onSelectModel && (
-          <div className="relative shrink-0" ref={modelRef}>
+        {/* Control row */}
+        <div className="mt-1 flex items-center gap-1.5">
+          {/* DeepThink toggle */}
+          {onToggleThinking && (
             <button
               type="button"
-              onClick={() => setModelOpen((v) => !v)}
-              className="flex max-w-[160px] items-center gap-1 rounded-full px-2.5 py-1.5 text-[0.82rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors"
-              title={model}
+              onClick={() => onToggleThinking(!thinkingEnabled)}
+              disabled={!thinkingSupported}
+              className={[
+                'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[0.85rem] font-medium transition-colors disabled:opacity-40',
+                thinkingEnabled && thinkingSupported
+                  ? 'border-brand-blue/50 bg-brand-blue/10 text-brand-blue'
+                  : 'border-line bg-transparent text-muted hover:text-soft hover:border-brand-blue/40',
+              ].join(' ')}
+              title={thinkingSupported ? 'Toggle reasoning / thinking' : 'Thinking not supported by this model'}
             >
-              <span className="truncate">{model || 'Model'}</span>
-              <ChevronDown size={14} className="shrink-0" />
+              <Atom size={15} />
+              DeepThink
             </button>
-            {modelOpen && (
-              <div className="absolute bottom-full right-0 z-50 mb-1 max-h-64 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-xl shadow-black/40 animate-fade-up">
-                {models.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      onSelectModel(m)
-                      setModelOpen(false)
-                    }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${
-                      m === model ? 'bg-brand-blue/20 text-app' : 'text-soft hover:bg-surfacehover'
-                    }`}
-                  >
-                    <span className="truncate">{m}</span>
-                    {m === model && <Check size={13} className="shrink-0 text-brand-blue" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+          )}
 
-        {/* While recording: stop (next to mic). While streaming: stop. Else: mic / send. */}
-        {recording ? (
-          <>
+          {/* Search toggle */}
+          {onToggleWebSearch && (
             <button
               type="button"
-              onClick={() => stopRecording()}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surfacehover text-app hover:bg-surface2 transition-colors"
-              title="Stop dictation"
+              onClick={() => onToggleWebSearch(!webSearch)}
+              className={[
+                'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[0.85rem] font-medium transition-colors',
+                webSearch
+                  ? 'border-brand-blue/50 bg-brand-blue/10 text-brand-blue'
+                  : 'border-line bg-transparent text-muted hover:text-soft hover:border-brand-blue/40',
+              ].join(' ')}
+              title={webSearch ? 'Web search on — results and images are pulled in' : 'Web search off'}
+            >
+              <Globe size={15} />
+              Search
+            </button>
+          )}
+
+          <div className="flex-1" />
+
+          {/* Compact model picker */}
+          {!recording && models && models.length > 0 && onSelectModel && (
+            <div className="relative shrink-0" ref={modelRef}>
+              <button
+                type="button"
+                onClick={() => setModelOpen((v) => !v)}
+                className="flex max-w-[160px] items-center gap-1 rounded-full px-2.5 py-1.5 text-[0.82rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors"
+                title={model}
+              >
+                <span className="truncate">{model || 'Model'}</span>
+                <ChevronDown size={14} className="shrink-0" />
+              </button>
+              {modelOpen && (
+                <div className="absolute bottom-full right-0 z-50 mb-1 max-h-64 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-xl shadow-black/40 animate-fade-up">
+                  {models.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        onSelectModel(m)
+                        setModelOpen(false)
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${
+                        m === model ? 'bg-brand-blue/20 text-app' : 'text-soft hover:bg-surfacehover'
+                      }`}
+                    >
+                      <span className="truncate">{m}</span>
+                      {m === model && <Check size={13} className="shrink-0 text-brand-blue" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Attach */}
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={disabled}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-40"
+            title="Add files (image / audio)"
+          >
+            <Plus size={20} />
+          </button>
+
+          {/* While recording: stop + use. While streaming: stop. Else: send or mic. */}
+          {recording ? (
+            <>
+              <button
+                type="button"
+                onClick={() => stopRecording()}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surfacehover text-app hover:bg-surface2 transition-colors"
+                title="Stop dictation"
+              >
+                <Square size={14} fill="currentColor" />
+              </button>
+              <button
+                type="button"
+                onClick={() => { stopRecording(); setTimeout(() => textareaRef.current?.focus(), 0) }}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-blue text-white hover:bg-brand-blue/90 transition-colors"
+                title="Use transcript"
+              >
+                <ArrowUp size={18} />
+              </button>
+            </>
+          ) : streaming ? (
+            <button
+              type="button"
+              onClick={onStop}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-500/80 text-white hover:bg-red-500 transition-colors"
+              title="Stop generating"
             >
               <Square size={14} fill="currentColor" />
             </button>
+          ) : text.trim() || attachments.length ? (
             <button
               type="button"
-              onClick={() => { stopRecording(); setTimeout(() => textareaRef.current?.focus(), 0) }}
+              onClick={submit}
+              disabled={disabled}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-blue text-white hover:bg-brand-blue/90 transition-colors"
-              title="Use transcript"
+              title="Send"
             >
               <ArrowUp size={18} />
             </button>
-          </>
-        ) : streaming ? (
-          <button
-            type="button"
-            onClick={onStop}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-500/80 text-white hover:bg-red-500 transition-colors"
-            title="Stop generating"
-          >
-            <Square size={14} fill="currentColor" />
-          </button>
-        ) : text.trim() || attachments.length ? (
-          <button
-            type="button"
-            onClick={submit}
-            disabled={disabled}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-blue text-white hover:bg-brand-blue/90 transition-colors"
-            title="Send"
-          >
-            <ArrowUp size={18} />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={toggleRecording}
-            disabled={disabled}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-40"
-            title="Use microphone"
-          >
-            <Mic size={18} />
-          </button>
-        )}
+          ) : (
+            <button
+              type="button"
+              onClick={toggleRecording}
+              disabled={disabled}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surfacehover text-soft hover:bg-surface2 transition-colors disabled:opacity-40"
+              title="Use microphone"
+            >
+              <Mic size={18} />
+            </button>
+          )}
+        </div>
       </div>
       {recording && (
         <div className="mt-1.5 flex items-center gap-2 px-3 text-xs text-muted">
