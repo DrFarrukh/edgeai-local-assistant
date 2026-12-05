@@ -68,6 +68,18 @@ __user_error__ = None
 _EPILOGUE = r"""
 import json as _json, sympy as _sp
 _out = []
+_plot_b64 = None
+# If the user code produced a matplotlib figure, capture it in-memory (no disk).
+try:
+    import matplotlib.pyplot as _plt
+    if _plt.get_fignums():
+        import io as _io, base64 as _b64
+        _buf = _io.BytesIO()
+        _plt.savefig(_buf, format="png", dpi=110, bbox_inches="tight")
+        _plot_b64 = _b64.b64encode(_buf.getvalue()).decode("ascii")
+        _plt.close("all")
+except Exception:
+    pass
 try:
     _r = __result__
     if isinstance(_r, (_sp.Basic, list, tuple, set)):
@@ -79,7 +91,7 @@ try:
         _out.append({"latex": _sp.latex(_r)})
 except Exception:
     pass
-print("\n__SANDBOX_JSON__" + _json.dumps({"results": _out}))
+print("\n__SANDBOX_JSON__" + _json.dumps({"results": _out, "plot": _plot_b64}))
 """
 
 
@@ -100,32 +112,38 @@ def run_python(code: str) -> Dict[str, Any]:
                 text=True,
                 timeout=_TIMEOUT,
                 cwd=tmp,
-                env={"PATH": "/usr/bin:/bin"},
+                env={"PATH": "/usr/bin:/bin", "MPLBACKEND": "Agg"},
             )
     except subprocess.TimeoutExpired:
         return {"ok": False, "output": "", "latex": [], "error": f"timed out after {_TIMEOUT}s"}
     except Exception as exc:  # pragma: no cover
         return {"ok": False, "output": "", "latex": [], "error": str(exc)}
 
-    out = (proc.stdout or "")[:_MAX_OUTPUT]
+    raw = proc.stdout or ""
     err = (proc.stderr or "")[:_MAX_OUTPUT]
     latex: list[str] = []
-    # Extract the trailing JSON block, if present.
+    plot_b64 = None
+    # Extract the trailing JSON block BEFORE truncating (it may carry a large
+    # base64 plot), then cap only the human-facing output.
     marker = "__SANDBOX_JSON__"
-    if marker in out:
-        head, _, tail = out.rpartition(marker)
-        out = head.rstrip()
+    out = raw
+    if marker in raw:
+        head, _, tail = raw.rpartition(marker)
+        out = head
         try:
             import json
 
             payload = json.loads(tail.strip().splitlines()[0])
             latex = [r["latex"] for r in payload.get("results", []) if r.get("latex")]
+            plot_b64 = payload.get("plot")
         except Exception:
             pass
+    out = out[:_MAX_OUTPUT]
     ok = proc.returncode == 0
     return {
         "ok": ok,
         "output": out.strip(),
         "latex": latex,
+        "plot": plot_b64,
         "error": None if ok else (err.strip().splitlines()[-1] if err.strip() else "execution failed"),
     }

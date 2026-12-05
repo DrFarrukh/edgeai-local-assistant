@@ -508,9 +508,10 @@ RUN_CODE_TOOL = {
     "function": {
         "name": "run_code",
         "description": (
-            "Run a short Python snippet (sympy/numpy available) in a sandbox and return "
-            "its printed output and any LaTeX from `__result__`. Use for computations that "
-            "solve_math can't express. Keep it small; no network/file access."
+            "Run a short Python snippet (sympy/numpy/matplotlib available) in a sandbox. "
+            "Returns its printed output and any LaTeX from `__result__`. If the code creates a "
+            "matplotlib figure, it is shown to the user automatically (no need to save files). "
+            "Use for computations or plots that `solve_math`/`plot` can't express. No network/file access."
         ),
         "parameters": {
             "type": "object",
@@ -734,10 +735,13 @@ async def chat(request: ChatRequest):
             # Concise guidance for math.
             system_prompt = (
                 (system_prompt or "").rstrip()
-                + "\n\nMATH: Do NOT do algebra in your head. Use `solve_math` (solve, derivative, "
-                "integral, simplify) or `run_code` (small sympy/numpy snippet) to compute exact "
-                "results, and `plot` for graphs. Present results as LaTeX with $...$ or $$...$$. "
-                "Do not fetch images or draw ASCII art for math."
+                + "\n\nMATH & PLOTS: Do NOT do algebra in your head — use `solve_math` (solve, "
+                "derivative, integral, simplify) or `run_code` (a small sympy/numpy/matplotlib "
+                "snippet) to compute exact results. You CAN render figures: when the user asks to "
+                "plot/visualize/shade/graph, call `plot` (or draw with matplotlib in `run_code` and "
+                "save the figure — the app displays it automatically). NEVER say you cannot run code "
+                "or draw plots. Present results as LaTeX with $...$ or $$...$$. "
+                "Do NOT paste code or scripts unless the user explicitly asks to see the code."
             ).strip()
 
             fetched_urls: set[str] = set()
@@ -950,9 +954,21 @@ async def chat(request: ChatRequest):
                             latex = res.get("latex") or []
                             if latex:
                                 yield json.dumps({"math": {"latex": latex, "plain": res.get("output") or ""}}) + "\n"
+                            # If the code drew a figure, show it as an image.
+                            if res.get("plot"):
+                                yield json.dumps({
+                                    "search_images": [{
+                                        "url": "data:image/png;base64," + res["plot"],
+                                        "alt": "Generated plot",
+                                        "source": "",
+                                        "credit": "matplotlib",
+                                    }]
+                                }) + "\n"
                             parts = []
                             if latex:
                                 parts.append("LaTeX result: " + "; ".join(latex))
+                            if res.get("plot"):
+                                parts.append("A matplotlib figure was rendered and shown to the user.")
                             if res.get("output"):
                                 parts.append("Output:\n" + res["output"])
                             if res.get("error"):
