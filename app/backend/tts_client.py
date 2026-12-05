@@ -83,29 +83,38 @@ def _clean_cell(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().strip(" .,;:")
 
 
+def _short_header(header: str) -> str:
+    """Collapse a verbose header to a short spoken name.
+
+    '🍠 EEG (Electroencephalography)' -> 'EEG'; 'Primary Goal' -> 'primary goal'.
+    """
+    s = _clean_cell(header)
+    s = re.sub(r"\s*\([^)]*\)\s*", " ", s).strip()
+    words = s.split()
+    if len(words) > 3:
+        s = " ".join(words[:3])
+    if s and not re.match(r"^[A-Z0-9]{2,}", s):
+        s = s[0].lower() + s[1:]
+    return s
+
+
 def _row_to_sentence(headers: list[str], cells: list[str]) -> str:
     vals = [_clean_cell(c) for c in cells]
-    heads = [_clean_cell(h) for h in headers]
+    heads = [_short_header(h) for h in headers]
     vals += [""] * (len(heads) - len(vals))
     label = vals[0]
-    pairs = [(heads[k], vals[k]) for k in range(1, len(heads)) if vals[k]]
-    if not pairs:
+    # Build "<label>. For <head1>: <v1>. For <head2>: <v2>." — row-major, no
+    # noisy per-row repetition of the full header text.
+    parts: list[str] = []
+    for k in range(1, len(heads)):
+        value = vals[k].replace('"', "").strip()
+        if not value:
+            continue
+        head = heads[k]
+        parts.append(f"For {head}: {value}." if head else f"{value}.")
+    if not parts:
         return f"{label}." if label else ""
-
-    def norm(text: str) -> str:
-        return text.replace('"', "").strip()
-
-    # Two-or-more data columns that look like a comparison of several options
-    # (e.g. "Traditional EMG" vs "Streaming EMG", or "Before" vs "After").
-    if len(pairs) >= 2:
-        clauses = [f"{norm(h)} — {norm(v)}" for h, v in pairs]
-        body = clauses[0] + "".join(f"; whereas {c}" for c in clauses[1:])
-    else:
-        body = norm(pairs[0][1])
-
-    if label:
-        return f"{label}: {body}."
-    return f"{body}."
+    return f"{label}. {' '.join(parts)}" if label else " ".join(parts)
 
 
 def _row_label_and_values(cells: list[str]) -> tuple[str, list[str]]:

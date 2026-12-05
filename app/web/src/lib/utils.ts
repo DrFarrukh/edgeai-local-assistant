@@ -105,6 +105,7 @@ export function stripMarkdownForSpeech(md: string): string {
   text = text.replace(/[*_~>]/g, '') // emphasis / blockquote marks
   // Collapse spaces but keep newlines so the speaker can split rows/sections.
   text = text.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim()
+  text = stripEmoji(text)
   return text
 }
 
@@ -118,44 +119,74 @@ function splitRow(line: string): string[] {
 }
 
 function cleanCell(s: string): string {
-  return s
-    .replace(/\[[^\]]*\]/g, '')
-    .replace(/[`*_~]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^[ .,;:]+|[ .,;:]+$/g, '')
+  return stripEmoji(
+    s
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/[`*_~]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[ .,;:]+|[ .,;:]+$/g, ''),
+  )
 }
 
-/** Convert markdown tables into natural spoken sentences, one per row. */
+/** Remove emojis / pictographs / variation selectors so TTS never reads them or goes silent. */
+function stripEmoji(s: string): string {
+  return s
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2190}-\u{21FF}\u{2300}-\u{23FF}\u{FE00}-\u{FE0F}\u{200D}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Turn a verbose table header into a short spoken name.
+ *  "🍠 EEG (Electroencephalography)" -> "EEG"; "Primary Goal" -> "Primary goal". */
+function shortHeader(h: string): string {
+  let s = cleanCell(h)
+  // Drop a trailing parenthetical expansion: "EEG (Electroencephalography)" -> "EEG".
+  s = s.replace(/\s*\([^)]*\)\s*/g, ' ').trim()
+  // Keep it short: first up-to-3 words is plenty for a spoken label.
+  const words = s.split(' ').filter(Boolean)
+  if (words.length > 3) s = words.slice(0, 3).join(' ')
+  // Sentence-case-ish: lowercase if it's a normal phrase, but keep acronyms (EEG, EMG).
+  if (s && !/^[A-Z0-9]{2,}/.test(s)) s = s.charAt(0).toLowerCase() + s.slice(1)
+  return s
+}
+
+/** Convert markdown tables into natural spoken sentences, one per row.
+ *  Comparison tables are read like: "What it measures. For EEG: … . For EMG: … ." */
 export function tablesToProse(text: string): string {
   const lines = text.split('\n')
   const out: string[] = []
   let i = 0
+  let announced = false
   while (i < lines.length) {
     const line = lines[i]
     const next = lines[i + 1] ?? ''
     if (line.includes('|') && SEP_RE.test(next) && next.includes('-')) {
-      const headers = splitRow(line)
+      const rawHeaders = splitRow(line)
+      const heads = rawHeaders.map(shortHeader)
+      const dataHeads = heads.slice(1).filter(Boolean)
+      // Announce the comparison once so each row can use short column names.
+      if (!announced && dataHeads.length >= 2) {
+        out.push(`Comparing ${dataHeads[0]} and ${dataHeads[1]}.`)
+        announced = true
+      }
       i += 2
       while (i < lines.length && lines[i].includes('|') && !SEP_RE.test(lines[i])) {
         const cells = splitRow(lines[i])
         if (cells.some((c) => c)) {
           const vals = cells.map(cleanCell)
-          const heads = headers.map(cleanCell)
           while (vals.length < heads.length) vals.push('')
           const label = vals[0]
-          const pairs: [string, string][] = []
+          // Build "<label>. For <head1>: <v1>. For <head2>: <v2>." sentences.
+          const parts: string[] = []
           for (let k = 1; k < heads.length; k++) {
-            const value = (vals[k] ?? '').replace(/"/g, '')
-            if (value) pairs.push([heads[k], value])
+            const value = (vals[k] ?? '').replace(/"/g, '').trim()
+            if (!value) continue
+            const head = heads[k]
+            parts.push(head ? `For ${head}: ${value}.` : `${value}.`)
           }
-          if (pairs.length >= 2) {
-            // Comparison table: "Label: Col A — v1; whereas Col B — v2."
-            const clauses = pairs.map(([h, v]) => `${h} — ${v}`)
-            const body = clauses[0] + clauses.slice(1).map((c) => `; whereas ${c}`).join('')
-            out.push(label ? `${label}: ${body}.` : `${body}.`)
-          } else if (pairs.length === 1) {
-            out.push(label ? `${label}: ${pairs[0][1]}.` : `${pairs[0][1]}.`)
+          if (parts.length) {
+            out.push(label ? `${label}. ${parts.join(' ')}` : parts.join(' '))
           } else if (label) {
             out.push(`${label}.`)
           }
