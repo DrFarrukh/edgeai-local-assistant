@@ -142,6 +142,70 @@ def _extract_math_plot(text: str) -> dict | None:
     return None
 
 
+def _expr_fragment(text: str) -> str | None:
+    """Pull the most math-looking fragment (equation or expression) from text.
+
+    Looks for an equation like 'x^2 + y^2 = 100' or a compact expression with
+    operators like 'x^2*sin(x)'. Strips surrounding prose.
+    """
+    # Equation: math chars around '=' with a real operator/variable nearby.
+    for m in re.finditer(r"[A-Za-z0-9xyt\^\*\+\-/\(\)\. ]*=[A-Za-z0-9xyt\^\*\+\-/\(\)\. ]*", text):
+        cand = m.group(0).strip()
+        # Trim prose words around the equation (keep mathy tail/head).
+        cand = re.sub(r"^\s*(?:solve|find|for|the|all|real|where|compute|calculate|of|and)\b[\s:]*", "", cand, flags=re.IGNORECASE)
+        cand = re.sub(r"^\s*[a-z]+\s+(?=[a-z]\s*[\^\*]|\d)", "", cand)  # drop leading word before math
+        cand = re.sub(r"\b(?:for|between|where|and|find|solve|plot|draw|graph|shade|to|from|in|on|the|a|an|of|is)\b.*$", "", cand, flags=re.IGNORECASE).strip()
+        if "=" in cand and re.search(r"[A-Za-z]", cand) and len(cand) >= 3:
+            return cand
+    # Expression: a run containing an operator and a variable (e.g. x^2*sin(x), 1/x).
+    m = re.search(r"[A-Za-z0-9xyt\(\)\. ]*[\/\^\*][A-Za-z0-9xyt\(\)\. \/\^\*\+\-]*", text)
+    if m:
+        cand = m.group(0).strip()
+        # Drop a leading prose/op word ("simplify", "integrate", ...).
+        cand = re.sub(r"^(?:simplify|integrate|derivative|differentiate|solve|compute|calculate)\s+", "", cand, flags=re.IGNORECASE)
+        cand = re.sub(r"^\s*[a-z]+\s+(?=[a-z0-9(]\s*[\/\^\*])", "", cand)
+        if len(cand) >= 2:
+            return cand
+    return None
+
+
+def _extract_math_intent(text: str) -> dict | None:
+    """Detect a SIMPLE explicit math operation request and the expression.
+
+    Conservative: only fires for a single, clean solve/derivative/integral/
+    simplify. Multi-part or multi-equation problems (intersections + area + plot,
+    'and', 'between', several '=' etc.) return None — the model handles those
+    with the sympy tools directly.
+    """
+    t = (text or "").strip()
+    if not t or len(t) > 200:
+        return None
+    low = t.lower()
+    # Skip complex/multi-part requests — let the model drive sympy.
+    if re.search(r"\b(plot|draw|graph|shade|visuali[sz]e|area|intersection|between|both|and\b.*\b(and|plot|area)|system)\b", low):
+        return None
+    if t.count("=") > 1:
+        return None
+    op = None
+    if re.search(r"\b(derivative|differentiate|dy/dx|d/dx)\b", low):
+        op = "derivative"
+    elif re.search(r"\b(integral|integrate|antiderivative)\b", low):
+        op = "integral"
+    elif re.search(r"\b(solve|roots?|solutions?)\b", low):
+        op = "solve"
+    elif re.search(r"\b(simplify|simplif)\b", low):
+        op = "simplify"
+    if not op:
+        return None
+    expr = _expr_fragment(t)
+    if not expr or len(expr) < 3:
+        return None
+    var = "x"
+    if re.search(r"\b(for|w\.?r\.?t\.?)\s+y\b", low):
+        var = "y"
+    return {"op": op, "expr": expr, "var": var}
+
+
 def _pick_best_images(candidates: list[dict], query: str, limit: int = 4) -> list[dict]:
     """Pick the top N most relevant **photographs** for `query` (Gemini-style row).
 
@@ -689,7 +753,8 @@ async def chat(request: ChatRequest):
                     yield json.dumps({"search_status": f"Offloaded {vision_model}, continuing with {request.model}..."}) + "\n"
 
             if request.deep_research:
-                tools = [WEB_SEARCH_TOOL, FETCH_PAGE_TOOL, SEARCH_IN_PAGE_TOOL, IMAGE_SEARCH_TOOL]
+                tools = [WEB_SEARCH_TOOL, FETCH_PAGE_TOOL, SEARCH_IN_PAGE_TOOL, IMAGE_SEARCH_TOOL,
+                         PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL]
                 max_rounds = 6
                 deep_note = (
                     "\n\n## Deep Research mode\n"
@@ -749,6 +814,28 @@ async def chat(request: ChatRequest):
             weather_done = False
             images_done = False
             plot_done = False
+            # Deterministic math: if the message asks to solve/differentiate/
+            # integrate, compute it ourselves up front and feed the exact result
+            # to the model so it can't hand-solve incorrectly.
+            math_done = False
+            if not is_cloud:
+                try:
+                    intent = _extract_math_intent(last_user_message)
+                    if intent:
+                        res = solve_math(intent["op"], intent["expr"], var=intent["var"])
+                        if res and res.get("latex"):
+                            math_done = True
+                            yield json.dumps({"math": {"latex": res["latex"], "plain": res.get("plain", "")}}) + "\n"
+                            loop_messages.append({
+                                "role": "system",
+                                "content": (
+                                    "An exact computation was already performed for the user's "
+                                    "question. Use this authoritative result; do NOT recompute or "
+                                    "alter it: " + "; ".join(res["latex"])
+                                ),
+                            })
+                except Exception as exc:  # pragma: no cover
+                    logger.warning("Deterministic math failed: %s", exc)
             for round_idx in range(max_rounds):
                 pending_tool_calls = []
                 assistant_content = ""
