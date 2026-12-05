@@ -16,6 +16,7 @@ from .weather import get_weather
 from .plotter import render_plot
 from .math_tool import solve_math
 from .pysandbox import run_python
+from .util_tools import calculate, datetime_tool, convert
 from .stt_client import transcribe_audio
 from .tts_client import clean_text_for_speech, synthesize_kokoro_tts, synthesize_vertex_tts
 import httpx
@@ -585,6 +586,65 @@ RUN_CODE_TOOL = {
     },
 }
 
+CALCULATE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "calculate",
+        "description": (
+            "Do exact arithmetic. Use for any numeric calculation (percentages, totals, "
+            "powers, roots) instead of computing in your head. Supports '17% of 3240000', "
+            "'2^10 + sqrt(144)', standard + - * / ( ) and functions sqrt/sin/cos/log."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"expr": {"type": "string", "description": "e.g. '17% of 3240000' or '(1+0.07)^5'"}},
+            "required": ["expr"],
+        },
+    },
+}
+
+DATETIME_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "datetime",
+        "description": (
+            "Get the current date/time, or compute days between dates, or add days. "
+            "Use for 'what's today', 'how many days until X', 'what date is in N days'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "enum": ["now", "today", "days_between", "add_days"]},
+                "date1": {"type": "string", "description": "YYYY-MM-DD (optional; defaults to today)"},
+                "date2": {"type": "string", "description": "date (days_between) or number of days (add_days)"},
+            },
+            "required": ["op"],
+        },
+    },
+}
+
+CONVERT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "convert",
+        "description": (
+            "Convert units: length (m,km,cm,mm,mi,ft,in,yd), mass (kg,g,lb,oz), "
+            "volume (l,ml,gal,cup), speed (kmh,mph), temperature (C,F,K)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "value": {"type": "number"},
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+            },
+            "required": ["value", "from", "to"],
+        },
+    },
+}
+
+UTIL_TOOLS = [CALCULATE_TOOL, DATETIME_TOOL, CONVERT_TOOL]
+
 
 async def _run_search(
     query: str,
@@ -754,7 +814,7 @@ async def chat(request: ChatRequest):
 
             if request.deep_research:
                 tools = [WEB_SEARCH_TOOL, FETCH_PAGE_TOOL, SEARCH_IN_PAGE_TOOL, IMAGE_SEARCH_TOOL,
-                         PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL]
+                         PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL, *UTIL_TOOLS]
                 max_rounds = 6
                 deep_note = (
                     "\n\n## Deep Research mode\n"
@@ -783,7 +843,7 @@ async def chat(request: ChatRequest):
                 )
                 system_prompt = f"{system_prompt or ''}{deep_note}".strip()
             elif request.web_search:
-                tools = [WEB_SEARCH_TOOL, IMAGE_SEARCH_TOOL, PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL]
+                tools = [WEB_SEARCH_TOOL, IMAGE_SEARCH_TOOL, PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL, *UTIL_TOOLS]
                 max_rounds = 3
                 image_note = (
                     "\n\nIMAGES: When a concrete picture would genuinely help (a city skyline, landmark, "
@@ -794,19 +854,23 @@ async def chat(request: ChatRequest):
                 system_prompt = f"{system_prompt or ''}{image_note}".strip()
             else:
                 # Even without web search, local models may plot/compute math.
-                tools = [PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL]
+                tools = [PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL, *UTIL_TOOLS]
                 max_rounds = 3
 
             # Concise guidance for math.
             system_prompt = (
                 (system_prompt or "").rstrip()
-                + "\n\nMATH & PLOTS: Do NOT do algebra in your head — use `solve_math` (solve, "
-                "derivative, integral, simplify) or `run_code` (a small sympy/numpy/matplotlib "
-                "snippet) to compute exact results. You CAN render figures: when the user asks to "
-                "plot/visualize/shade/graph, call `plot` (or draw with matplotlib in `run_code` and "
-                "save the figure — the app displays it automatically). NEVER say you cannot run code "
-                "or draw plots. Present results as LaTeX with $...$ or $$...$$. "
-                "Do NOT paste code or scripts unless the user explicitly asks to see the code."
+                + "\n\nMATH & PLOTS — FIRST, use tools, don't hand-solve:"
+                "\n- For ANY non-trivial calculation, integral, area, derivative, equation or numeric "
+                "answer, call `solve_math` or `run_code` BEFORE writing the answer. Do not attempt "
+                "multi-step arithmetic mentally; small models get it wrong. Trust the tool output "
+                "over your own working and present it."
+                "\n- Use `plot` (or matplotlib in `run_code`; the figure is shown automatically) when "
+                "the user asks to plot/visualize/shade/graph. NEVER say you cannot run code or draw plots."
+                "\n- Use `calculate` for arithmetic, `datetime` for dates/'today'/'days until', and "
+                "`convert` for units — never guess numbers or dates."
+                "\n- Present math results as LaTeX with $...$ or $$...$$. "
+                "Do NOT paste code/scripts unless the user explicitly asks to see the code."
             ).strip()
 
             fetched_urls: set[str] = set()
@@ -1076,8 +1140,36 @@ async def chat(request: ChatRequest):
                             if res.get("error"):
                                 parts.append("Error: " + res["error"])
                             tool_text = "\n".join(parts) or "Code produced no output."
+                            logger.info("run_code ok=%s err=%s out=%s", res.get("ok"), res.get("error"), (res.get("output") or "")[:200])
                         except Exception as e:
+                            logger.exception("run_code handler failed")
                             tool_text = f"run_code failed: {e}"
+                        loop_messages.append({"role": "tool", "content": tool_text})
+
+                    elif fn_name == "calculate":
+                        res = calculate(str(args.get("expr") or ""))
+                        if res:
+                            tool_text = f"Exact result: {res['display']} (value {res['value']}). Use this number."
+                        else:
+                            tool_text = "Could not evaluate that expression."
+                        loop_messages.append({"role": "tool", "content": tool_text})
+
+                    elif fn_name == "datetime":
+                        res = datetime_tool(
+                            str(args.get("op") or "now"),
+                            str(args.get("date1") or ""),
+                            str(args.get("date2") or ""),
+                        )
+                        tool_text = res["answer"] if res else "Could not compute the date/time."
+                        loop_messages.append({"role": "tool", "content": tool_text})
+
+                    elif fn_name == "convert":
+                        res = convert(
+                            args.get("value") if isinstance(args.get("value"), (int, float)) else 0,
+                            str(args.get("from") or ""),
+                            str(args.get("to") or ""),
+                        )
+                        tool_text = res["answer"] if res else "Could not convert those units."
                         loop_messages.append({"role": "tool", "content": tool_text})
 
                     elif fn_name == "get_weather":

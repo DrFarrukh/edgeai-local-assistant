@@ -620,8 +620,11 @@ export default function App() {
           request,
           (chunk) => {
             if ('search_status' in chunk) {
-              steps = [...steps, chunk.search_status]
-              setLiveSteps(steps)
+              // Dedupe consecutive identical status lines (e.g. repeated "Running code…").
+              if (steps[steps.length - 1] !== chunk.search_status) {
+                steps = [...steps, chunk.search_status]
+                setLiveSteps(steps)
+              }
             } else if ('search_results' in chunk) {
               const seen = new Set(sources.map((s) => s.url))
               for (const s of chunk.search_results) {

@@ -39,6 +39,14 @@ export function ThinkingPanel({ steps, thinking, active, seconds, defaultOpen = 
         {active ? <span className="search-shimmer">{label}…</span> : <span>{label}</span>}
         <ChevronDown size={14} className={cn('transition-transform', open && 'rotate-180')} />
       </button>
+
+      {/* Live current activity, shown even when collapsed. */}
+      {active && !open && steps.length > 0 && (
+        <div className="ml-1 mt-1 border-l-2 border-line pl-3">
+          <SearchLine text={steps[steps.length - 1]} active />
+        </div>
+      )}
+
       {open && (
         <div className="mt-2 ml-1 animate-fade-up border-l-2 border-line pl-3">
           {steps.length > 0 && (
