@@ -670,7 +670,8 @@ RUN_CODE_TOOL = {
         "name": "run_code",
         "description": (
             "Run a short Python snippet (sympy/numpy/matplotlib available) in a sandbox. "
-            "Returns its printed output and any LaTeX from `__result__`. If the code creates a "
+            "Returns its printed output and any LaTeX from `__result__`. Always `print()` any "
+            "computed numbers or rounded values you need for your final answer to stdout. If the code creates a "
             "matplotlib figure, it is shown to the user automatically (no need to save files). "
             "Plotting tips: draw the FULL curve (e.g. both semicircles for a circle), use "
             "plt.gca().set_aspect('equal'), sensible xlim/ylim so nothing floats off the curve, "
@@ -921,16 +922,18 @@ async def chat(request: ChatRequest):
                 (system_prompt or "").rstrip()
                 + "\n\nMATH & PLOTS — FIRST, use tools, don't hand-solve:"
                 "\n- For ANY non-trivial calculation, integral, area, derivative, equation or numeric "
-                "answer, call `solve_math` or `run_code` BEFORE writing the answer. Do not attempt "
-                "multi-step arithmetic mentally; small models get it wrong. Trust the tool output "
-                "over your own working and present it."
+                "answer, call `solve_math` or `run_code` BEFORE writing the answer, and always `print()` "
+                "every computed scalar/rounded decimal to stdout — never guess a floating-point number from memory. "
+                "Trust the tool output over your own working and present it."
                 "\n- Use `plot` (or matplotlib in `run_code`; the figure is shown automatically) when "
                 "the user asks to plot/visualize/shade/graph. Even if the user asks to \"write a Python script\", "
                 "still execute it via `run_code` so the figure is rendered. NEVER say you cannot run code or draw plots."
                 "\n- Use `calculate` for arithmetic, `datetime` for dates/'today'/'days until', and "
                 "`convert` for units — never guess numbers or dates."
                 "\n- Present math results as LaTeX with $...$ or $$...$$. "
-                "Do NOT paste code/scripts unless the user explicitly asks to see the code."
+                "When the user explicitly asks you to write or show a Python script/code, include the complete "
+                "script in a fenced ```python code block in your final answer (in addition to executing it with `run_code`); "
+                "otherwise, do NOT paste code/scripts."
                 "\n- VERIFIED RESULTS ARE FINAL: once a tool returns a numeric/LaTeX result, copy it "
                 "verbatim into your answer. If you later fix a plot, change ONLY the figure — never "
                 "re-derive or alter the verified number (even if a figure review flags an issue)."
@@ -1275,6 +1278,15 @@ async def chat(request: ChatRequest):
                                 )
                             if res.get("plot"):
                                 parts.append("A matplotlib figure was rendered and shown to the user.")
+                                if not res.get("output"):
+                                    parts.append(
+                                        "Note: nothing was printed to stdout. If you need any computed numeric or "
+                                        "rounded value in your final answer, call `run_code` or `calculate` to print it — never guess."
+                                    )
+                            if _user_wants_code(last_user_message):
+                                parts.append(
+                                    "Remember: the user asked for the script/code, so include the complete fenced ```python code block in your final reply."
+                                )
                             if res.get("output"):
                                 parts.append("Output:\n" + res["output"])
                             if res.get("error"):
