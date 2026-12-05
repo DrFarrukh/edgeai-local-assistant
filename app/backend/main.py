@@ -8,7 +8,14 @@ from typing import Dict
 from fastapi import FastAPI, HTTPException, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
-from .cloud_client import AISTUDIO_MODELS, VERTEX_MAAS_MODELS, stream_aistudio, stream_vertex_maas
+from .cloud_client import (
+    AISTUDIO_MODELS,
+    VERTEX_GEMINI_MODELS,
+    VERTEX_MAAS_MODELS,
+    stream_aistudio,
+    stream_vertex_maas,
+    vertex_gemini_turn,
+)
 from .ollama_client import OllamaClient
 from .search_client import fetch_page, search_in_page, search_web
 from .image_search import search_images
@@ -379,7 +386,10 @@ async def unload_all_models():
 
 @app.get("/models/cloud")
 async def list_cloud_models():
-    return {"vertex": VERTEX_MAAS_MODELS, "aistudio": AISTUDIO_MODELS}
+    return {
+        "vertex": VERTEX_MAAS_MODELS + VERTEX_GEMINI_MODELS,
+        "aistudio": AISTUDIO_MODELS,
+    }
 
 
 # ---- RAG (local document grounding) ----
@@ -794,6 +804,7 @@ async def chat(request: ChatRequest):
         "",
     )
     is_cloud = request.model.startswith(("vertex:", "aistudio:"))
+    is_vertexgemini = request.model.startswith("vertexgemini:")
 
     async def stream_generator():
         system_prompt = request.system_prompt
@@ -801,7 +812,7 @@ async def chat(request: ChatRequest):
         # tool use, so we no longer append generic notes here (they'd only
         # duplicate/contradict the user's prompt).
         try:
-            if is_cloud:
+            if is_cloud and not is_vertexgemini:
                 if request.web_search and last_user_message.strip():
                     try:
                         yield json.dumps({"search_status": f"Searching web for: {last_user_message}"}) + "\n"
@@ -955,21 +966,25 @@ async def chat(request: ChatRequest):
             weather_done = False
             images_done = False
             plot_done = False
-            # Emit a short plan up front so the user knows what's coming before
-            # any tool work (search / code / plot / docs / weather).
-            if not is_cloud:
-                try:
-                    has_docs = await asyncio.to_thread(rag.has_documents)
-                except Exception:
-                    has_docs = False
-                plan = _make_plan(
-                    last_user_message,
-                    web_search=request.web_search,
-                    deep_research=request.deep_research,
-                    has_docs=has_docs,
-                )
-                if plan:
-                    yield json.dumps({"plan": plan}) + "\n"
+            # ChatGPT-style running status: a short phase label that updates as
+            # work proceeds. Emit the first label based on intent.
+            try:
+                _t = (last_user_message or "").lower()
+                if re.search(r"\b(plot|graph|visuali[sz]e|shade|draw|chart)\b", _t):
+                    _label = "Working out the geometry"
+                elif re.search(r"\b(solve|integral|area|derivative|equation|compute|calculate)\b", _t):
+                    _label = "Working through the math"
+                elif re.search(r"\b(weather|temperature|forecast)\b", _t):
+                    _label = "Checking the weather"
+                elif request.deep_research:
+                    _label = "Researching"
+                elif request.web_search:
+                    _label = "Reading up"
+                else:
+                    _label = "Thinking"
+                yield json.dumps({"search_status": _label}) + "\n"
+            except Exception:
+                pass
             # Auto-ground on uploaded documents (NotebookLM-style): retrieve the
             # most relevant chunks and inject them as cited evidence.
             if not is_cloud and last_user_message.strip() and len(last_user_message) > 3:
@@ -1030,7 +1045,17 @@ async def chat(request: ChatRequest):
                     stream_kwargs["tools"] = tools
 
                 buffered: list[str] = []
-                async for chunk in ollama.chat_stream(**stream_kwargs):
+                if is_vertexgemini:
+                    _stream = vertex_gemini_turn(
+                        model=request.model,
+                        messages=loop_messages,
+                        tools=stream_kwargs.get("tools"),
+                        temperature=request.temperature,
+                        system_prompt=system_prompt,
+                    )
+                else:
+                    _stream = ollama.chat_stream(**stream_kwargs)
+                async for chunk in _stream:
                     msg = chunk.get("message") or {}
                     if msg.get("content"):
                         assistant_content += msg["content"]
@@ -1058,11 +1083,31 @@ async def chat(request: ChatRequest):
                 if not pending_tool_calls or round_idx >= max_rounds - 1:
                     break
 
-                loop_messages.append({
-                    "role": "assistant",
-                    "content": assistant_content,
-                    "tool_calls": pending_tool_calls,
-                })
+                # Cloud (Gemini): replay the assistant functionCall parts (with
+                # their thoughtSignature) and gather tool results as functionResponse.
+                if is_vertexgemini:
+                    fc_parts = []
+                    for tc in pending_tool_calls:
+                        fc = tc.get("_fc") or tc.get("function") or {}
+                        part = {"functionCall": fc}
+                        if tc.get("_sig"):
+                            part["thoughtSignature"] = tc["_sig"]
+                        fc_parts.append(part)
+                    loop_messages.append({"role": "assistant", "_gemini_role": "model", "_parts": fc_parts})
+                else:
+                    loop_messages.append({
+                        "role": "assistant",
+                        "content": assistant_content,
+                        "tool_calls": pending_tool_calls,
+                    })
+                cloud_results: list[dict] = []
+
+                def _push_tool_result(name: str, text: str) -> None:
+                    if is_vertexgemini:
+                        cloud_results.append({"role": "user", "_parts": [{"functionResponse": {"name": name, "response": {"result": text}}}]})
+                    else:
+                        loop_messages.append({"role": "tool", "content": text})
+
                 for tc in pending_tool_calls:
                     fn = tc.get("function") or {}
                     fn_name = fn.get("name")
@@ -1115,7 +1160,7 @@ async def chat(request: ChatRequest):
                         except Exception as e:
                             yield json.dumps({"search_error": f"Web search failed: {e}"}) + "\n"
                             tool_text = f"Web search failed: {e}"
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "fetch_page":
                         url = str(args.get("url") or "").strip()
@@ -1136,7 +1181,7 @@ async def chat(request: ChatRequest):
                                 f"Failed to fetch {url}: {e}. "
                                 "Only fetch exact URLs returned by web_search or links from a fetched page."
                             )
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "search_in_page":
                         url = str(args.get("url") or "").strip()
@@ -1160,7 +1205,7 @@ async def chat(request: ChatRequest):
                                 f"In-page search failed on {url}: {e}. "
                                 "Only search exact URLs returned by web_search."
                             )
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "image_search":
                         query = str(args.get("query") or "").strip()
@@ -1169,10 +1214,7 @@ async def chat(request: ChatRequest):
                         # Guard: skip greetings / non-visual queries so "hi" never
                         # pulls random photos, even if the model asks for them.
                         if not _looks_like_image_subject(query):
-                            loop_messages.append({
-                                "role": "tool",
-                                "content": "No image needed for this message; answer without images.",
-                            })
+                            _push_tool_result("image_search", "No image needed for this message; answer without images.")
                             continue
                         try:
                             yield json.dumps({"search_status": f"Finding images for: {query}"}) + "\n"
@@ -1190,7 +1232,7 @@ async def chat(request: ChatRequest):
                                 tool_text = f"No images found for '{query}'."
                         except Exception as e:
                             tool_text = f"Image search failed: {e}"
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "plot":
                         try:
@@ -1207,7 +1249,7 @@ async def chat(request: ChatRequest):
                                 tool_text = "Could not plot that expression; describe it in words instead."
                         except Exception as e:
                             tool_text = f"Plot failed: {e}"
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "solve_math":
                         try:
@@ -1226,7 +1268,7 @@ async def chat(request: ChatRequest):
                                 tool_text = "Could not compute that; try rephrasing the expression."
                         except Exception as e:
                             tool_text = f"solve_math failed: {e}"
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "run_code":
                         try:
@@ -1251,8 +1293,10 @@ async def chat(request: ChatRequest):
                                 # shading/labels, etc.).
                                 try:
                                     yield json.dumps({"search_status": "Checking the figure…"}) + "\n"
-                                    # Verify with the active model if it can see images
-                                    # (no reload); otherwise swap to the VL model.
+                                    # Visual check policy:
+                                    #  - Vision models: self-check with themselves (no reload).
+                                    #  - Only the no-vision iq4xs: verify with lfm3-vl.
+                                    # Every model keeps its own num_ctx (no reload churn).
                                     self_vision = False
                                     try:
                                         caps = await ollama.get_capabilities(request.model)
@@ -1260,18 +1304,31 @@ async def chat(request: ChatRequest):
                                     except Exception:
                                         self_vision = False
                                     if self_vision:
-                                        plot_verdict = await ollama.verify_plot(
-                                            res["plot"], last_user_message, vision_model=request.model,
-                                            unload_after=False,
-                                        )
-                                    else:
                                         try:
-                                            await ollama.unload_model(request.model)
-                                        except Exception:
-                                            pass
-                                        plot_verdict = await ollama.verify_plot(
-                                            res["plot"], last_user_message, vision_model="lfm3-vl:latest"
-                                        )
+                                            plot_verdict = await asyncio.wait_for(
+                                                ollama.verify_plot(
+                                                    res["plot"], last_user_message,
+                                                    vision_model=request.model,
+                                                    unload_after=False, num_ctx=request.context_window,
+                                                ),
+                                                timeout=60,
+                                            )
+                                        except Exception as exc:  # pragma: no cover
+                                            logger.warning("Self plot-check skipped: %s", exc)
+                                    elif "iq4xs" in request.model:
+                                        # No vision -> use lfm3-vl for this check only,
+                                        # at the SAME context as the chat (avoid reload churn).
+                                        try:
+                                            plot_verdict = await asyncio.wait_for(
+                                                ollama.verify_plot(
+                                                    res["plot"], last_user_message,
+                                                    vision_model="lfm3-vl:latest", unload_after=True,
+                                                    num_ctx=request.context_window,
+                                                ),
+                                                timeout=120,
+                                            )
+                                        except Exception as exc:  # pragma: no cover
+                                            logger.warning("VL plot-check skipped: %s", exc)
                                     if plot_verdict:
                                         yield json.dumps({"plot_check": plot_verdict}) + "\n"
                                 except Exception as exc:  # pragma: no cover
@@ -1298,7 +1355,7 @@ async def chat(request: ChatRequest):
                         except Exception as e:
                             logger.exception("run_code handler failed")
                             tool_text = f"run_code failed: {e}"
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "calculate":
                         res = calculate(str(args.get("expr") or ""))
@@ -1306,7 +1363,7 @@ async def chat(request: ChatRequest):
                             tool_text = f"Exact result: {res['display']} (value {res['value']}). Use this number."
                         else:
                             tool_text = "Could not evaluate that expression."
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "datetime":
                         res = datetime_tool(
@@ -1315,7 +1372,7 @@ async def chat(request: ChatRequest):
                             str(args.get("date2") or ""),
                         )
                         tool_text = res["answer"] if res else "Could not compute the date/time."
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "convert":
                         res = convert(
@@ -1324,7 +1381,7 @@ async def chat(request: ChatRequest):
                             str(args.get("to") or ""),
                         )
                         tool_text = res["answer"] if res else "Could not convert those units."
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "get_weather":
                         place = str(args.get("place") or args.get("location") or "").strip()
@@ -1345,7 +1402,10 @@ async def chat(request: ChatRequest):
                                 tool_text = f"Could not find weather for '{place}'."
                         except Exception as e:
                             tool_text = f"Weather lookup failed: {e}"
-                        loop_messages.append({"role": "tool", "content": tool_text})
+                        _push_tool_result(fn_name, tool_text)
+
+                if is_vertexgemini and cloud_results:
+                    loop_messages.extend(cloud_results)
 
             # Deterministic math fallback: if the model didn't plot but the user
             # message contains an equation/function, render it ourselves. This

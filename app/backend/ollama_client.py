@@ -238,6 +238,7 @@ class OllamaClient:
         request_text: str,
         vision_model: str = "lfm3-vl:latest",
         unload_after: bool = True,
+        num_ctx: int = 8192,
     ) -> str:
         """Look at a generated figure and judge whether it matches the request.
 
@@ -263,8 +264,8 @@ class OllamaClient:
             "messages": [{"role": "user", "content": instruction, "images": [image_b64]}],
             "stream": False,
             "think": False,
-            "keep_alive": 0 if unload_after else "5m",
-            "options": {"temperature": 0.1, "num_ctx": 8192},
+            "keep_alive": 0 if unload_after else self.keep_alive,
+            "options": {"temperature": 0.1, "num_ctx": num_ctx},
         }
         try:
             async with httpx.AsyncClient(timeout=90.0) as client:
