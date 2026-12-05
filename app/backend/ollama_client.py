@@ -201,7 +201,7 @@ class OllamaClient:
             "stream": False,
             "think": False,
             "keep_alive": 0,
-            "options": {"temperature": 0.1},
+            "options": {"temperature": 0.1, "num_ctx": 16384},
         }
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
