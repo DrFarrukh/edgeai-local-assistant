@@ -46,13 +46,13 @@ export function MessageBubble({
               {message.content}
             </div>
           ) : (
-            <div className="text-sm italic text-white/50">(attachment only)</div>
+            <div className="text-sm italic text-muted">(attachment only)</div>
           )}
           {message.media && message.media.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
               {message.media.map((m, i) =>
                 m.kind === 'audio' ? (
-                  <div key={i} className="flex items-center gap-2 rounded-lg bg-white/5 px-2 py-1.5">
+                  <div key={i} className="flex items-center gap-2 rounded-lg bg-surface2 px-2 py-1.5">
                     <AudioLines size={14} className="text-brand-purple" />
                     <audio controls src={base64ToDataUrl(m.data)} className="h-8 max-w-[260px]" />
                   </div>
@@ -63,7 +63,7 @@ export function MessageBubble({
                       alt={m.name}
                       className="max-h-56 max-w-[260px] object-contain"
                     />
-                    <figcaption className="mt-0.5 flex items-center gap-1 text-[0.7rem] text-white/40">
+                    <figcaption className="mt-0.5 flex items-center gap-1 text-[0.7rem] text-muted">
                       <ImageIcon size={10} />
                       {m.name}
                     </figcaption>
@@ -92,12 +92,12 @@ export function MessageBubble({
         {message.content ? (
           <Markdown streaming={streaming}>{message.content}</Markdown>
         ) : streaming ? (
-          <div className="flex items-center gap-2 text-sm text-white/50">
+          <div className="flex items-center gap-2 text-sm text-muted">
             <span className="search-spark" />
             <span>Thinking…</span>
           </div>
         ) : (
-          <div className="text-sm italic text-white/40">(No response received.)</div>
+          <div className="text-sm italic text-muted">(No response received.)</div>
         )}
 
         {message.sources && message.sources.length > 0 && (
@@ -105,7 +105,7 @@ export function MessageBubble({
             <button
               type="button"
               onClick={() => setSourcesOpen((v) => !v)}
-              className="flex items-center gap-1.5 text-xs font-medium text-white/55 hover:text-white/85 transition-colors"
+              className="flex items-center gap-1.5 text-xs font-medium text-muted hover:text-soft transition-colors"
             >
               <Globe size={13} className="text-brand-blue" />
               Web sources ({message.sources.length})
@@ -118,12 +118,12 @@ export function MessageBubble({
                     href={s.url}
                     target="_blank"
                     rel="noreferrer noopener"
-                    className="group rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 hover:border-brand-blue/40 hover:bg-white/[0.06] transition-colors"
+                    className="group rounded-lg border border-line bg-surface2 px-3 py-2 hover:border-brand-blue/40 hover:bg-surface2 transition-colors"
                   >
                     <div className="line-clamp-1 text-sm font-medium text-brand-blue/90 group-hover:text-brand-blue">
                       {s.title || s.url}
                     </div>
-                    <div className="mt-0.5 line-clamp-2 text-[0.75rem] text-white/45">
+                    <div className="mt-0.5 line-clamp-2 text-[0.75rem] text-muted">
                       {s.snippet}
                     </div>
                   </a>
@@ -135,7 +135,7 @@ export function MessageBubble({
 
         <div className="mt-2 flex items-center gap-3">
           {message.stats && (
-            <span className="text-[0.7rem] text-white/35">
+            <span className="text-[0.7rem] text-faint">
               {formatStats(message.stats, contextWindow)}
             </span>
           )}
@@ -144,7 +144,7 @@ export function MessageBubble({
               type="button"
               onClick={() => onSpeak(message.content)}
               className={cn(
-                'flex items-center gap-1 text-[0.72rem] text-white/45 hover:text-white/80 transition-colors',
+                'flex items-center gap-1 text-[0.72rem] text-muted hover:text-soft transition-colors',
               )}
               title="Speak this reply"
             >

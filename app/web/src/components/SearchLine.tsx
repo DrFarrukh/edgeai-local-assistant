@@ -10,7 +10,7 @@ interface SearchLineProps {
 export function SearchLine({ text, active = false, className }: SearchLineProps) {
   if (!active) {
     return (
-      <div className={cn('border-l-2 border-brand-purple/30 pl-2.5 py-0.5 text-sm text-white/60', className)}>
+      <div className={cn('border-l-2 border-brand-purple/30 pl-2.5 py-0.5 text-sm text-muted', className)}>
         {text}
       </div>
     )

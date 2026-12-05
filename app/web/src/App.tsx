@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Menu, Sparkles, WifiOff } from 'lucide-react'
+import { Menu, Sparkles, WifiOff, Sun, Moon } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { Composer, type PendingAttachment } from './components/Composer'
 import { MessageBubble, type UIMessage } from './components/MessageBubble'
@@ -62,6 +62,19 @@ function SettingsStore() {
 
 export default function App() {
   const { settings, update } = SettingsStore()
+
+  // ---- Theme (light/dark) ----
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    const saved = localStorage.getItem('local-llm-theme')
+    if (saved === 'light' || saved === 'dark') return saved
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+  })
+  useEffect(() => {
+    const root = document.documentElement
+    root.classList.toggle('light', theme === 'light')
+    localStorage.setItem('local-llm-theme', theme)
+  }, [theme])
+  const toggleTheme = useCallback(() => setTheme((t) => (t === 'dark' ? 'light' : 'dark')), [])
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [allModels, setAllModels] = useState<string[]>([])
@@ -437,27 +450,51 @@ export default function App() {
     abortRef.current?.abort()
   }, [])
 
+  // One-shot speech synthesis for a given voice (used by Speak + voice tester).
+  const synthesizeVoice = useCallback(async (voice: string, text: string) => {
+    const provider = voiceToProvider(voice)
+    const body =
+      provider === 'ollama'
+        ? { provider: 'ollama', model: 'lfm3-omni:latest', input: text.slice(0, 4096) }
+        : { provider, voice, input: text.slice(0, 4096) }
+    const res = await fetch(`${API_BASE}/speech`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (!res.ok) throw new Error(`TTS failed (${res.status})`)
+    const blob = await res.blob()
+    const audio = new Audio(URL.createObjectURL(blob))
+    await audio.play().catch(() => {})
+  }, [])
+
   const handleSpeak = useCallback(
     async (text: string) => {
-      const provider = voiceToProvider(settings.ttsVoice)
-      const body =
-        provider === 'ollama'
-          ? { provider: 'ollama', model: 'lfm3-omni:latest', input: text.slice(0, 4096) }
-          : { provider, voice: settings.ttsVoice, input: text.slice(0, 4096) }
       try {
-        const res = await fetch(`${API_BASE}/speech`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-        if (!res.ok) return
-        const blob = await res.blob()
-        new Audio(URL.createObjectURL(blob)).play().catch(() => {})
+        await synthesizeVoice(settings.ttsVoice, text)
       } catch {
         /* ignore */
       }
     },
-    [settings.ttsVoice],
+    [settings.ttsVoice, synthesizeVoice],
+  )
+
+  const [testingVoice, setTestingVoice] = useState<string | null>(null)
+  const handleTestVoice = useCallback(
+    async (voice: string) => {
+      setTestingVoice(voice)
+      try {
+        await synthesizeVoice(
+          voice,
+          `Hi, this is the ${voice} voice. Here is a short sample of how I sound when reading your replies.`,
+        )
+      } catch {
+        /* ignore */
+      } finally {
+        setTimeout(() => setTestingVoice(null), 1200)
+      }
+    },
+    [synthesizeVoice],
   )
 
   const onNewChat = useCallback(() => {
@@ -496,7 +533,7 @@ export default function App() {
         className="pointer-events-none fixed inset-0 -z-10"
         style={{
           background:
-            'radial-gradient(ellipse 60% 52% at 50% 56%, rgba(120,185,255,0.18) 0%, rgba(160,210,255,0.08) 40%, transparent 72%)',
+            'radial-gradient(ellipse 60% 52% at 50% 56%, var(--glow) 0%, color-mix(in srgb, var(--glow) 45%, transparent) 40%, transparent 72%)',
         }}
       />
       <Sidebar
@@ -510,6 +547,8 @@ export default function App() {
         capabilities={capabilities}
         lastCtxUsed={lastCtxUsed}
         onNewChat={onNewChat}
+        onTestVoice={handleTestVoice}
+        testingVoice={testingVoice}
         onUnloadAll={async () => {
           await unloadAllModels()
         }}
@@ -519,30 +558,37 @@ export default function App() {
 
       <div className="flex min-h-screen w-full flex-1 flex-col">
         {/* header */}
-        <header className="sticky top-0 z-20 border-b border-white/8 bg-[#0b0e14]/80 backdrop-blur-xl">
+        <header className="sticky top-0 z-20 border-b border-line bg-headerbg backdrop-blur-xl">
           <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-4 py-2.5">
             <div className="flex items-center gap-2">
               <button
-                className="rounded-lg p-1.5 text-white/60 hover:bg-white/8 md:hidden"
+                className="rounded-lg p-1.5 text-muted hover:bg-surfacehover md:hidden"
                 onClick={() => setSidebarOpen(true)}
               >
                 <Menu size={18} />
               </button>
-              <span className="text-[1.05rem] font-semibold flex items-center gap-1.5">
+              <span className="text-[1.05rem] font-semibold flex items-center gap-1.5 text-app">
                 <Sparkles size={16} className="text-brand-purple" />
                 Local LLM Chatbot
               </span>
             </div>
-            <div className="flex items-center gap-2 text-[0.78rem] text-white/45">
+            <div className="flex items-center gap-2 text-[0.78rem] text-muted">
               {backendDown && (
                 <span className="flex items-center gap-1 text-red-400/80">
                   <WifiOff size={12} /> offline
                 </span>
               )}
               <span className="max-w-[40vw] truncate">
-                Model: <span className="text-white/75">{settings.model || 'none selected'}</span>
+                Model: <span className="text-soft">{settings.model || 'none selected'}</span>
               </span>
               <span className="hidden sm:inline">· {meta}</span>
+              <button
+                onClick={toggleTheme}
+                className="ml-1 rounded-lg p-1.5 text-muted hover:bg-surfacehover hover:text-app transition-colors"
+                title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              >
+                {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+              </button>
             </div>
           </div>
         </header>
@@ -575,7 +621,7 @@ export default function App() {
         </main>
 
         {/* composer */}
-        <div className="sticky bottom-0 bg-gradient-to-t from-[#0b0e14] via-[#0b0e14]/95 to-transparent pt-2">
+        <div className="sticky bottom-0 pt-2" style={{ background: 'linear-gradient(to top, var(--app-bg) 30%, color-mix(in srgb, var(--app-bg) 92%, transparent))' }}>
           <Composer
             onSend={handleSend}
             disabled={!settings.model || streaming}
@@ -595,11 +641,11 @@ function cnContainer(maxWidth: string) {
 function EmptyState({ model }: { model: string }) {
   return (
     <div className="flex min-h-[55vh] flex-col items-center justify-center text-center">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-blue/25 to-brand-purple/25 border border-white/10">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-blue/25 to-brand-purple/25 border border-line">
         <Sparkles size={26} className="text-brand-purple" />
       </div>
-      <h1 className="text-2xl font-semibold text-white/90">How can I help you today?</h1>
-      <p className="mt-2 max-w-md text-sm text-white/45">
+      <h1 className="text-2xl font-semibold text-app">How can I help you today?</h1>
+      <p className="mt-2 max-w-md text-sm text-muted">
         {model
           ? `Chatting with ${model}. Enable web search or deep research in settings for up-to-date answers.`
           : 'Select a model in settings to get started.'}

@@ -1,11 +1,57 @@
 @import "tailwindcss";
 
+/* Dark theme is the default; `.light` on <html> switches to light tokens. */
+:root {
+  color-scheme: dark;
+  --app-bg: #0b0e14;
+  --sidebar-bg: rgba(13, 16, 23, 0.95);
+  --surface: #12151c;
+  --surface-2: rgba(255, 255, 255, 0.04);
+  --surface-hover: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.12);
+  --fg: #e6e8ee;
+  --fg-soft: rgba(255, 255, 255, 0.8);
+  --fg-muted: rgba(255, 255, 255, 0.55);
+  --fg-faint: rgba(255, 255, 255, 0.38);
+  --knob-off: rgba(255, 255, 255, 0.15);
+  --header-bg: rgba(11, 14, 20, 0.8);
+  --glow: rgba(120, 185, 255, 0.18);
+}
+
+:root.light {
+  color-scheme: light;
+  --app-bg: #f7f8fb;
+  --sidebar-bg: rgba(255, 255, 255, 0.92);
+  --surface: #ffffff;
+  --surface-2: rgba(0, 0, 0, 0.03);
+  --surface-hover: rgba(0, 0, 0, 0.06);
+  --line: rgba(0, 0, 0, 0.08);
+  --line-strong: rgba(0, 0, 0, 0.14);
+  --fg: #1a1d24;
+  --fg-soft: rgba(20, 24, 32, 0.82);
+  --fg-muted: rgba(20, 24, 32, 0.6);
+  --fg-faint: rgba(20, 24, 32, 0.42);
+  --knob-off: rgba(0, 0, 0, 0.2);
+  --header-bg: rgba(247, 248, 251, 0.85);
+  --glow: rgba(120, 160, 255, 0.16);
+}
+
 @theme {
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --color-brand-blue: #4285f4;
   --color-brand-purple: #9b72cb;
   --color-brand-red: #d96570;
   --color-brand-amber: #f5a623;
+  --color-appbg: var(--app-bg);
+  --color-sidebar: var(--sidebar-bg);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface-2);
+  --color-surfacehover: var(--surface-hover);
+  --color-line: var(--line);
+  --color-linestrong: var(--line-strong);
+  --color-knoboff: var(--knob-off);
+  --color-headerbg: var(--header-bg);
 }
 
 @layer base {
@@ -16,11 +62,21 @@
   }
   body {
     margin: 0;
-    background-color: #0b0e14;
-    color: #e6e8ee;
+    background-color: var(--app-bg);
+    color: var(--fg);
     -webkit-font-smoothing: antialiased;
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 }
+
+/* Semantic text helpers so both themes stay readable. */
+.text-app { color: var(--fg); }
+.text-soft { color: var(--fg-soft); }
+.text-muted { color: var(--fg-muted); }
+.text-faint { color: var(--fg-faint); }
+.border-line { border-color: var(--line); }
+.border-linestrong { border-color: var(--line-strong); }
+
 
 /* ---- Gemini-style animated search shimmer ---- */
 @keyframes gradient-move {
@@ -167,9 +223,12 @@
   margin: 0.2rem 0;
 }
 .md-body a {
-  color: #7fb4ff;
+  color: #3b78d8;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+:root:not(.light) .md-body a {
+  color: #7fb4ff;
 }
 .md-body code {
   background: rgba(155, 114, 203, 0.16);
@@ -197,10 +256,10 @@
 }
 .md-body th,
 .md-body td {
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--line-strong);
   padding: 0.4rem 0.6rem;
   text-align: left;
 }
 .md-body th {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--surface-2);
 }

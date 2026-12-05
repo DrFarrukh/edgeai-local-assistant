@@ -32,7 +32,7 @@ export function ThinkingPanel({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="group flex items-center gap-1.5 text-xs font-medium text-white/55 hover:text-white/80 transition-colors"
+        className="group flex items-center gap-1.5 text-xs font-medium text-muted hover:text-soft transition-colors"
       >
         <ChevronRight
           size={14}
@@ -48,7 +48,7 @@ export function ThinkingPanel({
         )}
       </button>
       {open && (
-        <div className="mt-2 ml-1 animate-fade-up rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+        <div className="mt-2 ml-1 animate-fade-up rounded-xl border border-line bg-surface2 px-3 py-2.5">
           {steps.length > 0 && (
             <div className="mb-1 space-y-0.5">
               {steps.map((step, i) => (
@@ -61,7 +61,7 @@ export function ThinkingPanel({
             </div>
           )}
           {thinking.trim() && (
-            <div className="mt-1 text-sm text-white/70">
+            <div className="mt-1 text-sm text-soft">
               <Markdown>{thinking}</Markdown>
             </div>
           )}

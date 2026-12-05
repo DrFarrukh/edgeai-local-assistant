@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Settings as SettingsIcon, Plus, Power, Loader2, ChevronDown, Check } from 'lucide-react'
+import { Settings as SettingsIcon, Plus, Power, Loader2, ChevronDown, Check, Play } from 'lucide-react'
 import {
   CTX_OPTIONS,
   KOKORO_VOICES,
@@ -23,6 +23,8 @@ interface SidebarProps {
   lastCtxUsed: number
   onNewChat: () => void
   onUnloadAll: () => Promise<void>
+  onTestVoice?: (voice: string) => void
+  testingVoice?: string | null
   open: boolean
   onClose: () => void
 }
@@ -30,7 +32,7 @@ interface SidebarProps {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="space-y-3">
-      <div className="text-[0.68rem] font-semibold uppercase tracking-wider text-white/35">{title}</div>
+      <div className="text-[0.68rem] font-semibold uppercase tracking-wider text-faint">{title}</div>
       {children}
     </div>
   )
@@ -57,7 +59,7 @@ function Toggle({
       )}
       title={help}
     >
-      <span className="text-sm text-white/80">{label}</span>
+      <span className="text-sm text-soft">{label}</span>
       <button
         type="button"
         role="switch"
@@ -66,7 +68,7 @@ function Toggle({
         onClick={() => !disabled && onChange(!checked)}
         className={cn(
           'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full p-0 transition-colors',
-          checked ? 'bg-brand-blue' : 'bg-white/15',
+          checked ? 'bg-brand-blue' : 'bg-knoboff',
           disabled && 'cursor-not-allowed',
         )}
       >
@@ -87,12 +89,16 @@ function Select({
   options,
   onChange,
   disabled,
+  onTest,
+  testingValue,
 }: {
   label?: string
   value: string
   options: { value: string; label: string }[]
   onChange: (v: string) => void
   disabled?: boolean
+  onTest?: (v: string) => void
+  testingValue?: string | null
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -117,45 +123,69 @@ function Select({
 
   return (
     <div className="space-y-1">
-      {label && <div className="text-sm text-white/80">{label}</div>}
+      {label && <div className="text-sm text-soft">{label}</div>}
       <div className="relative" ref={ref}>
         <button
           type="button"
           disabled={disabled}
           onClick={() => !disabled && setOpen((v) => !v)}
           className={cn(
-            'flex w-full items-center justify-between gap-2 rounded-lg border border-white/12 bg-white/[0.04] px-3 py-2 text-left text-sm text-white/90 outline-none transition-colors',
+            'flex w-full items-center justify-between gap-2 rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-left text-sm text-soft outline-none transition-colors',
             open && 'border-brand-blue/60 ring-1 ring-brand-blue/30',
-            disabled ? 'opacity-40 cursor-not-allowed' : 'hover:bg-white/[0.07]',
+            disabled ? 'opacity-40 cursor-not-allowed' : 'hover:bg-surface2',
           )}
         >
           <span className="truncate">{selected?.label ?? value}</span>
           <ChevronDown
             size={15}
-            className={cn('shrink-0 text-white/40 transition-transform', open && 'rotate-180')}
+            className={cn('shrink-0 text-muted transition-transform', open && 'rotate-180')}
           />
         </button>
         {open && (
-          <div className="absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-white/12 bg-[#12151c] p-1 shadow-xl shadow-black/50 animate-fade-up">
-            {options.map((o) => (
-              <button
-                key={o.value}
-                type="button"
-                onClick={() => {
-                  onChange(o.value)
-                  setOpen(false)
-                }}
-                className={cn(
-                  'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors',
-                  o.value === value
-                    ? 'bg-brand-blue/20 text-white'
-                    : 'text-white/75 hover:bg-white/8 hover:text-white',
-                )}
-              >
-                <span className="truncate">{o.label}</span>
-                {o.value === value && <Check size={14} className="shrink-0 text-brand-blue" />}
-              </button>
-            ))}
+          <div className="absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-linestrong bg-surface p-1 shadow-xl shadow-black/50 animate-fade-up">
+            {options.map((o) => {
+              const isTesting = testingValue === o.value
+              return (
+                <div
+                  key={o.value}
+                  className={cn(
+                    'group flex w-full items-center gap-1 rounded-md pl-2.5 pr-1 text-left text-sm transition-colors',
+                    o.value === value
+                      ? 'bg-brand-blue/20 text-app'
+                      : 'text-soft hover:bg-surfacehover',
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChange(o.value)
+                      setOpen(false)
+                    }}
+                    className="flex flex-1 items-center justify-between gap-2 py-1.5 text-left"
+                  >
+                    <span className="truncate">{o.label}</span>
+                    {o.value === value && <Check size={14} className="shrink-0 text-brand-blue" />}
+                  </button>
+                  {onTest && (
+                    <button
+                      type="button"
+                      title={`Test ${o.label}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onTest(o.value)
+                      }}
+                      className="shrink-0 rounded-md p-1 text-muted hover:bg-surfacehover hover:text-brand-blue transition-colors"
+                    >
+                      {isTesting ? (
+                        <Loader2 size={14} className="animate-spin text-brand-blue" />
+                      ) : (
+                        <Play size={13} />
+                      )}
+                    </button>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
@@ -175,6 +205,8 @@ export function Sidebar({
   lastCtxUsed,
   onNewChat,
   onUnloadAll,
+  onTestVoice,
+  testingVoice,
   open,
   onClose,
 }: SidebarProps) {
@@ -217,14 +249,14 @@ export function Sidebar({
       <aside
         className={cn(
           'fixed md:sticky top-0 z-40 h-screen w-[300px] shrink-0 overflow-y-auto',
-          'border-r border-white/8 bg-[#0d1017]/95 backdrop-blur-xl transition-transform',
+          'border-r border-line bg-sidebar backdrop-blur-xl transition-transform',
           open ? 'translate-x-0' : '-translate-x-full md:translate-x-0',
         )}
       >
         <div className="flex items-center justify-between px-4 pt-4 pb-3">
           <div className="flex items-center gap-2">
             <SettingsIcon size={16} className="text-brand-purple" />
-            <span className="text-sm font-semibold text-white/90">Settings</span>
+            <span className="text-sm font-semibold text-soft">Settings</span>
           </div>
           <button
             onClick={onNewChat}
@@ -242,7 +274,9 @@ export function Sidebar({
               onClick={() => setTab(t)}
               className={cn(
                 'flex-1 rounded-lg py-1.5 text-xs font-medium capitalize transition-colors',
-                tab === t ? 'bg-white/10 text-white' : 'text-white/45 hover:text-white/70',
+                tab === t
+                  ? 'bg-brand-blue/15 text-brand-blue font-semibold ring-1 ring-brand-blue/30'
+                  : 'text-muted hover:text-soft hover:bg-surfacehover',
               )}
             >
               {t}
@@ -255,7 +289,7 @@ export function Sidebar({
             <>
               <Section title="Model">
                 {modelsLoading ? (
-                  <div className="flex items-center gap-2 text-sm text-white/50">
+                  <div className="flex items-center gap-2 text-sm text-muted">
                     <Loader2 size={14} className="animate-spin" /> Loading models…
                   </div>
                 ) : modelsError ? (
@@ -274,7 +308,7 @@ export function Sidebar({
                   />
                 )}
                 {isCloudModel(settings.model) && (
-                  <div className="text-[0.7rem] text-white/35">Cloud model · no local capabilities</div>
+                  <div className="text-[0.7rem] text-faint">Cloud model · no local capabilities</div>
                 )}
 
                 <Toggle
@@ -285,7 +319,7 @@ export function Sidebar({
                   help="Let the model show its reasoning (thinking) step by step."
                 />
                 {!thinkingSupported && (
-                  <div className="text-[0.7rem] text-white/35">Thinking is not supported by this model.</div>
+                  <div className="text-[0.7rem] text-faint">Thinking is not supported by this model.</div>
                 )}
                 {settings.thinkingEnabled && thinkLevels.length > 0 && (
                   <Select
@@ -302,13 +336,13 @@ export function Sidebar({
                   options={CTX_OPTIONS.map((t) => ({ value: String(t), label: `${t / 1024}K tokens` }))}
                   onChange={(v) => update('contextWindow', Number(v) as Settings['contextWindow'])}
                 />
-                <div className="text-[0.72rem] text-white/40">
-                  Used: <span className="text-white/70">{lastCtxUsed.toLocaleString()} / {settings.contextWindow.toLocaleString()}</span>{' '}
+                <div className="text-[0.72rem] text-muted">
+                  Used: <span className="text-soft">{lastCtxUsed.toLocaleString()} / {settings.contextWindow.toLocaleString()}</span>{' '}
                   tokens ({ctxPct.toFixed(1)}%)
                 </div>
               </Section>
 
-              <div className="h-px bg-white/8" />
+              <div className="h-px bg-surfacehover" />
 
               <Section title="Search">
                 <Toggle
@@ -334,7 +368,7 @@ export function Sidebar({
                 )}
               </Section>
 
-              <div className="h-px bg-white/8" />
+              <div className="h-px bg-surfacehover" />
 
               <Section title="Voice">
                 <Toggle
@@ -348,9 +382,16 @@ export function Sidebar({
                   value={voices[settings.ttsVoice] ? settings.ttsVoice : 'af_heart'}
                   options={Object.entries(voices).map(([value, label]) => ({ value, label }))}
                   onChange={(v) => update('ttsVoice', v)}
+                  onTest={onTestVoice}
+                  testingValue={testingVoice ?? null}
                 />
+                {onTestVoice && (
+                  <div className="text-[0.68rem] text-faint">
+                    Open the menu and press ▶ next to any voice to hear a sample.
+                  </div>
+                )}
                 {capabilities.length > 0 && (
-                  <div className="text-[0.7rem] text-white/35">
+                  <div className="text-[0.7rem] text-faint">
                     Attachments: {capabilities.includes('vision') ? 'images' : ''}
                     {capabilities.includes('vision') && capabilities.includes('audio') ? ', ' : ''}
                     {capabilities.includes('audio') ? 'audio' : ''}
@@ -380,7 +421,7 @@ export function Sidebar({
               </Section>
 
               <div className="space-y-1.5">
-                <div className="text-sm text-white/80">Temperature</div>
+                <div className="text-sm text-soft">Temperature</div>
                 <input
                   type="range"
                   min={0}
@@ -390,23 +431,23 @@ export function Sidebar({
                   onChange={(e) => update('temperature', Number(e.target.value))}
                   className="w-full accent-brand-blue"
                 />
-                <div className="text-right text-[0.72rem] text-white/40">{settings.temperature.toFixed(1)}</div>
+                <div className="text-right text-[0.72rem] text-muted">{settings.temperature.toFixed(1)}</div>
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-sm text-white/80">System prompt</div>
+                <div className="text-sm text-soft">System prompt</div>
                 <textarea
                   value={settings.systemPrompt}
                   onChange={(e) => update('systemPrompt', e.target.value)}
                   rows={4}
-                  className="w-full resize-y rounded-lg border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-white/90 outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
+                  className="w-full resize-y rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
                 />
               </div>
 
-              <div className="h-px bg-white/8" />
+              <div className="h-px bg-surfacehover" />
 
               <Section title="Cloud providers">
-                <p className="text-[0.7rem] text-white/35">
+                <p className="text-[0.7rem] text-faint">
                   Optional cloud providers (disabled by default for 100% local operation).
                 </p>
                 <Toggle
@@ -417,15 +458,15 @@ export function Sidebar({
                 />
                 {settings.enableTavily && (
                   <div className="space-y-1">
-                    <div className="text-sm text-white/80">Tavily API key</div>
+                    <div className="text-sm text-soft">Tavily API key</div>
                     <input
                       type="password"
                       value={settings.tavilyApiKey}
                       onChange={(e) => update('tavilyApiKey', e.target.value)}
                       placeholder="tvly-…"
-                      className="w-full rounded-lg border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-white/90 outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
+                      className="w-full rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
                     />
-                    <div className="text-[0.68rem] text-white/35">
+                    <div className="text-[0.68rem] text-faint">
                       Optional. Used for this session; blank falls back to backend TAVILY_API_KEY, then DuckDuckGo.
                     </div>
                   </div>
@@ -444,18 +485,18 @@ export function Sidebar({
                 />
               </Section>
 
-              <div className="h-px bg-white/8" />
+              <div className="h-px bg-surfacehover" />
 
               <button
                 type="button"
                 onClick={handleUnloadAll}
                 disabled={unloadBusy}
-                className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-white/80 hover:bg-white/[0.08] transition-colors disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft hover:bg-surfacehover transition-colors disabled:opacity-50"
               >
                 {unloadBusy ? <Loader2 size={14} className="animate-spin" /> : <Power size={14} />}
                 Offload all Ollama models
               </button>
-              {unloadMsg && <div className="text-[0.72rem] text-white/45">{unloadMsg}</div>}
+              {unloadMsg && <div className="text-[0.72rem] text-muted">{unloadMsg}</div>}
             </>
           )}
         </div>
