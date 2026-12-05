@@ -100,6 +100,9 @@ export interface MathResult {
 export interface MathChunk {
   math: MathResult
 }
+export interface PlotCheckChunk {
+  plot_check: string
+}
 export interface SearchErrorChunk {
   search_error: string
 }
@@ -129,6 +132,7 @@ export type ChatChunk =
   | WeatherChunk
   | PlotChunk
   | MathChunk
+  | PlotCheckChunk
   | SearchErrorChunk
   | ErrorChunk
   | MessageChunk

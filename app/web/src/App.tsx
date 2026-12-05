@@ -175,6 +175,7 @@ export default function App() {
   const [liveWeather, setLiveWeather] = useState<WeatherData | null>(null)
   const [livePlot, setLivePlot] = useState<PlotFigure | null>(null)
   const [liveMath, setLiveMath] = useState<MathResult | null>(null)
+  const [livePlotCheck, setLivePlotCheck] = useState<string>('')
   const [lastCtxUsed, setLastCtxUsed] = useState(0)
 
   // ---- Chat history (persisted locally) ----
@@ -223,6 +224,7 @@ export default function App() {
       setLiveWeather(null)
       setLivePlot(null)
       setLiveMath(null)
+      setLivePlotCheck('')
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -580,6 +582,7 @@ export default function App() {
       setLiveWeather(null)
       setLivePlot(null)
       setLiveMath(null)
+      setLivePlotCheck('')
       setSidebarOpen(false)
 
       // Start streaming TTS if enabled.
@@ -611,6 +614,7 @@ export default function App() {
       let weather: WeatherData | undefined
       let plot: PlotFigure | undefined
       let mathResult: MathResult | undefined
+      let plotCheck = ''
       let stats: GenerationStats | undefined
       let thinkStart = 0
       let thinkEnd = 0
@@ -651,6 +655,9 @@ export default function App() {
             } else if ('math' in chunk) {
               mathResult = chunk.math
               setLiveMath(chunk.math)
+            } else if ('plot_check' in chunk) {
+              plotCheck = chunk.plot_check
+              setLivePlotCheck(chunk.plot_check)
             } else if ('search_error' in chunk) {
               steps = [...steps, `⚠️ ${chunk.search_error}`]
               setLiveSteps(steps)
@@ -727,6 +734,7 @@ export default function App() {
           weather: weather,
           plot: plot,
           math: mathResult,
+          plotCheck: plotCheck || undefined,
           stats,
         }
         setMessages((prev) => [...prev, assistant])
@@ -737,6 +745,7 @@ export default function App() {
         setLiveWeather(null)
         setLivePlot(null)
         setLiveMath(null)
+        setLivePlotCheck('')
         setLiveImages([])
         abortRef.current = null
       }
@@ -897,6 +906,7 @@ export default function App() {
     setLiveWeather(null)
     setLivePlot(null)
     setLiveMath(null)
+    setLivePlotCheck('')
     setConversationUrl(null, 'push')
   }, [])
 
@@ -915,6 +925,7 @@ export default function App() {
     setLiveWeather(null)
     setLivePlot(null)
     setLiveMath(null)
+    setLivePlotCheck('')
     setSidebarOpen(false)
     setConversationUrl(id, 'push')
   }, [])
@@ -989,6 +1000,7 @@ export default function App() {
         weather: liveWeather ?? undefined,
         plot: livePlot ?? undefined,
         math: liveMath ?? undefined,
+        plotCheck: livePlotCheck || undefined,
       }
     : null
 

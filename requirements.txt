@@ -9,3 +9,5 @@ pytest-asyncio
 plotly
 sympy
 numpy
+pypdf
+python-multipart

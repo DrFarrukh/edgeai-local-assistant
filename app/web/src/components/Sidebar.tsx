@@ -17,6 +17,7 @@ import {
 import type { Settings } from '../lib/settings'
 import type { SearchProvider } from '../lib/types'
 import { cn } from '../lib/utils'
+import { fetchRagDocuments, uploadRagDocument, deleteRagDocument, type RagDocument } from '../lib/api'
 
 interface SidebarProps {
   settings: Settings
@@ -293,6 +294,10 @@ export function Sidebar({
 
               <div className="h-px bg-surfacehover" />
 
+              <DocumentsSection />
+
+              <div className="h-px bg-surfacehover" />
+
               <Section title="Display">
                 <Toggle
                   label="Show all models"
@@ -420,5 +425,92 @@ export function Sidebar({
       </div>
       )}
     </>
+  )
+}
+
+/** Upload PDFs/text and manage documents for grounded (RAG) answers. */
+function DocumentsSection() {
+  const [docs, setDocs] = useState<RagDocument[]>([])
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const refresh = () => {
+    fetchRagDocuments().then(setDocs).catch(() => {})
+  }
+  useEffect(() => {
+    refresh()
+  }, [])
+
+  const onUpload = async (files: FileList | null) => {
+    if (!files || !files.length) return
+    setBusy(true)
+    setMsg(null)
+    try {
+      for (const f of Array.from(files)) {
+        await uploadRagDocument(f)
+      }
+      refresh()
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'Upload failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onDelete = async (id: string) => {
+    await deleteRagDocument(id).catch(() => {})
+    refresh()
+  }
+
+  return (
+    <Section title="Documents (RAG)">
+      <p className="text-[0.82rem] text-faint">
+        Upload PDFs or notes; answers are then grounded in them with [D1] citations.
+      </p>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".pdf,.txt,.md,.csv,application/pdf,text/plain"
+        multiple
+        hidden
+        onChange={(e) => {
+          onUpload(e.target.files)
+          e.target.value = ''
+        }}
+      />
+      <button
+        type="button"
+        onClick={() => fileRef.current?.click()}
+        disabled={busy}
+        className="flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-sm text-soft hover:bg-surfacehover transition-colors disabled:opacity-50"
+      >
+        {busy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+        {busy ? 'Uploading…' : 'Upload document'}
+      </button>
+      {msg && <div className="text-[0.8rem] text-red-400">{msg}</div>}
+      {docs.length > 0 && (
+        <div className="space-y-1">
+          {docs.map((d) => (
+            <div
+              key={d.id}
+              className="flex items-center justify-between gap-2 rounded-lg bg-surface2 px-2.5 py-1.5 text-[0.82rem] text-soft"
+            >
+              <span className="truncate" title={d.name}>
+                {d.name}
+                <span className="text-faint"> · {d.chunks ?? '?'} chunks</span>
+              </span>
+              <button
+                onClick={() => onDelete(d.id)}
+                className="shrink-0 rounded p-1 text-muted hover:bg-surfacehover hover:text-red-400"
+                title="Remove"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
   )
 }

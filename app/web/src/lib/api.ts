@@ -239,3 +239,29 @@ export function createSpeechStream(
     },
   }
 }
+
+// ---- RAG (local documents) ----
+
+export interface RagDocument {
+  id: string
+  name: string
+  kind: string
+  char_count: number
+  page_count: number | null
+  chunks?: number
+}
+
+export async function fetchRagDocuments(): Promise<RagDocument[]> {
+  const res = await json<{ documents: RagDocument[] }>(await fetch(`${API_BASE}/rag/documents`))
+  return res.documents
+}
+
+export async function uploadRagDocument(file: File): Promise<RagDocument> {
+  const form = new FormData()
+  form.append('file', file)
+  return json<RagDocument>(await fetch(`${API_BASE}/rag/upload`, { method: 'POST', body: form }))
+}
+
+export async function deleteRagDocument(id: string): Promise<void> {
+  await json<{ ok: boolean }>(await fetch(`${API_BASE}/rag/documents/${id}`, { method: 'DELETE' }))
+}

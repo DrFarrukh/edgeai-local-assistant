@@ -21,6 +21,7 @@ export interface UIMessage {
   weather?: WeatherData
   plot?: PlotFigure
   math?: MathResult
+  plotCheck?: string
   stats?: GenerationStats
   // TTS audio (blob URL) generated on demand
   audioUrl?: string
@@ -104,6 +105,17 @@ export function MessageBubble({
 
       {message.weather && <WeatherCard data={message.weather} />}
       {message.plot && <PlotCard figure={message.plot} />}
+      {message.plot && message.plotCheck && (
+        <div
+          className={
+            'mt-1 mb-2 text-[0.78rem] ' +
+            (/^issue/i.test(message.plotCheck.trim()) ? 'text-amber-500/90' : 'text-muted')
+          }
+        >
+          <span className="text-faint">Figure review: </span>
+          {message.plotCheck}
+        </div>
+      )}
       {message.math && message.math.latex.length > 0 && (
         <div className="my-3 rounded-2xl border border-line bg-surface2 px-4 py-3">
           <div className="mb-1 text-[0.75rem] font-semibold uppercase tracking-wide text-faint">Result</div>

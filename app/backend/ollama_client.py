@@ -231,3 +231,49 @@ class OllamaClient:
                 await self.unload_model(vision_model)
             except Exception:
                 pass
+
+    async def verify_plot(
+        self,
+        image_b64: str,
+        request_text: str,
+        vision_model: str = "lfm3-vl:latest",
+        unload_after: bool = True,
+    ) -> str:
+        """Look at a generated figure and judge whether it matches the request.
+
+        Returns a short verdict, e.g. 'OK: correct circle with shaded region' or
+        'ISSUE: the circle looks elliptical (aspect not equal); region unshaded'.
+        """
+        instruction = (
+            "You are a strict reviewer of a generated math/data figure. Compare the image "
+            "to the user's request and report visible problems only (do not invent data).\n"
+            "Check: (1) are the curves/shapes correct and recognizable (e.g. a circle must be "
+            "round, not an ellipse; axes sensible)? (2) is the specific region the user asked "
+            "to shade actually shaded? (3) are points/labels/title present as asked? "
+            "(4) is the overall figure complete and readable?\n"
+            "Reply in two lines max. Start with 'OK:' if it looks correct, or 'ISSUE:' followed "
+            "by the concrete problem(s) and a one-line fix."
+            f"\n\nUser request: {request_text[:600]}"
+        )
+        payload = {
+            "model": vision_model,
+            "messages": [{"role": "user", "content": instruction, "images": [image_b64]}],
+            "stream": False,
+            "think": False,
+            "keep_alive": 0 if unload_after else "5m",
+            "options": {"temperature": 0.1, "num_ctx": 8192},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=90.0) as client:
+                response = await client.post(f"{self.base_url}/api/chat", json=payload)
+                response.raise_for_status()
+                data = response.json()
+            return ((data.get("message") or {}).get("content") or "").strip()
+        except Exception:
+            return ""
+        finally:
+            if unload_after:
+                try:
+                    await self.unload_model(vision_model)
+                except Exception:
+                    pass
