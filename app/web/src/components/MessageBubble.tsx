@@ -20,6 +20,7 @@ export interface UIMessage {
   // TTS audio (blob URL) generated on demand
   audioUrl?: string
   speaking?: boolean
+  audioError?: boolean
 }
 
 interface MessageBubbleProps {
@@ -54,7 +55,7 @@ function WebImageGallery({ images }: { images: ImageResult[] }) {
             onError={() => setFailed((prev) => new Set(prev).add(img.url))}
           />
           {img.alt && (
-            <div className="absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/70 to-transparent px-2 py-1 text-[0.68rem] text-white/90">
+            <div className="absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/70 to-transparent px-2 py-1 text-[0.8rem] text-white/90">
               {img.alt}
             </div>
           )}
@@ -79,7 +80,7 @@ export function MessageBubble({
       <div className="flex justify-end animate-fade-up">
         <div className="max-w-[80%] rounded-3xl rounded-tr-lg bg-surfacehover px-4 py-2.5">
           {message.content ? (
-            <div className="whitespace-pre-wrap break-words text-[0.95rem] leading-relaxed text-app">
+            <div className="whitespace-pre-wrap break-words text-[1rem] leading-relaxed text-app">
               {message.content}
             </div>
           ) : (
@@ -147,7 +148,7 @@ export function MessageBubble({
               type="button"
               onClick={() => onSpeak(message.id, message.content)}
               disabled={message.speaking}
-              className="flex items-center gap-1.5 rounded-full px-2 py-1 text-[0.75rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-60"
+              className="flex items-center gap-1.5 rounded-full px-2 py-1 text-[0.86rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-60"
               title="Listen to this reply"
             >
               {message.speaking ? (
@@ -158,18 +159,21 @@ export function MessageBubble({
               Listen
             </button>
           )}
+          {message.audioError && (
+            <span className="text-[0.86rem] text-red-400/80">Voice unavailable for this reply</span>
+          )}
           {message.sources && message.sources.length > 0 && (
             <button
               type="button"
               onClick={() => setSourcesOpen((v) => !v)}
-              className="flex items-center gap-1.5 rounded-full px-2 py-1 text-[0.75rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors"
+              className="flex items-center gap-1.5 rounded-full px-2 py-1 text-[0.86rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors"
             >
               <Globe size={13} className="text-brand-blue" />
               Sources ({message.sources.length})
             </button>
           )}
           {message.stats && (
-            <span className="text-[0.7rem] text-faint">{formatStats(message.stats, contextWindow)}</span>
+            <span className="text-[0.82rem] text-faint">{formatStats(message.stats, contextWindow)}</span>
           )}
         </div>
       )}
@@ -189,7 +193,7 @@ export function MessageBubble({
                 <div className="line-clamp-1 text-sm font-medium text-brand-blue/90 group-hover:text-brand-blue">
                   {s.title || s.url}
                 </div>
-                <div className="mt-0.5 line-clamp-2 text-[0.75rem] text-muted">{s.snippet}</div>
+                <div className="mt-0.5 line-clamp-2 text-[0.86rem] text-muted">{s.snippet}</div>
               </div>
             </a>
           ))}

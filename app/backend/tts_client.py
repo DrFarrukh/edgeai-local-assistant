@@ -40,10 +40,19 @@ _EMOJI_RE = re.compile(
 
 def clean_text_for_speech(text: str) -> str:
     """Strip emojis and markdown punctuation so TTS reads natural prose."""
-    cleaned = _EMOJI_RE.sub("", text or "")
+    text = text or ""
+    cleaned = _EMOJI_RE.sub("", text)
+    # Markdown tables -> drop separator rows ("|---|---|") and strip pipes so the
+    # cells read as normal text instead of "pipe dash dash pipe".
+    cleaned = re.sub(r"(?m)^\s*\|?[\s:|-]*\|[\s:|-]*$", "", cleaned)  # separator rows
+    cleaned = re.sub(r"(?m)^\s*[-*_]{3,}\s*$", "", cleaned)  # horizontal rules (---, ***, ___)
+    cleaned = re.sub(r"\|\s*", " ", cleaned).replace("|", " ")
     cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)  # markdown links -> text
+    cleaned = re.sub(r"\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]", "", cleaned)  # citations [1] / [1, 2] / [1-3]
+    cleaned = re.sub(r"【[^】]*】", "", cleaned)  # fullwidth citations 【1】
+    cleaned = re.sub(r"\[\s*\d[\d,\s\u2013-]*\]", "", cleaned)  # any leftover numeric bracket
     cleaned = re.sub(r"^\s{0,3}#{1,6}\s+", "", cleaned, flags=re.MULTILINE)  # headings
-    cleaned = re.sub(r"[`*_~#>|]+", "", cleaned)  # markdown markers
+    cleaned = re.sub(r"[`*_~#>]+", "", cleaned)  # markdown markers
     cleaned = cleaned.replace("\u258c", "")  # streaming cursor ▌
     # Drop any leftover control/symbol noise that would be read aloud.
     cleaned = re.sub(r"[\u2500-\u25FF\u2B00-\u2BFF]+", "", cleaned)

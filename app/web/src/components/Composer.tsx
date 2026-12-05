@@ -219,7 +219,7 @@ export function Composer({ onSend, disabled, streaming, onStop }: ComposerProps)
           rows={1}
           disabled={disabled}
           placeholder="Type your message, or attach an image / audio clip…"
-          className="max-h-[200px] flex-1 resize-none bg-transparent py-2 text-[0.95rem] text-soft placeholder:text-faint outline-none disabled:opacity-50"
+          className="max-h-[200px] flex-1 resize-none bg-transparent py-2 text-[1rem] text-soft placeholder:text-faint outline-none disabled:opacity-50"
         />
         {recording && (
           <span className="flex items-center gap-1.5 rounded-lg bg-red-500/15 px-2 py-1 text-xs text-red-400">

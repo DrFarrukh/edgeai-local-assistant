@@ -32,7 +32,7 @@ interface SidebarProps {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="space-y-3">
-      <div className="text-[0.68rem] font-semibold uppercase tracking-wider text-faint">{title}</div>
+      <div className="text-[0.8rem] font-semibold uppercase tracking-wider text-faint">{title}</div>
       {children}
     </div>
   )
@@ -308,7 +308,7 @@ export function Sidebar({
                   />
                 )}
                 {isCloudModel(settings.model) && (
-                  <div className="text-[0.7rem] text-faint">Cloud model · no local capabilities</div>
+                  <div className="text-[0.82rem] text-faint">Cloud model · no local capabilities</div>
                 )}
 
                 <Toggle
@@ -319,7 +319,7 @@ export function Sidebar({
                   help="Let the model show its reasoning (thinking) step by step."
                 />
                 {!thinkingSupported && (
-                  <div className="text-[0.7rem] text-faint">Thinking is not supported by this model.</div>
+                  <div className="text-[0.82rem] text-faint">Thinking is not supported by this model.</div>
                 )}
                 {settings.thinkingEnabled && thinkLevels.length > 0 && (
                   <Select
@@ -336,7 +336,7 @@ export function Sidebar({
                   options={CTX_OPTIONS.map((t) => ({ value: String(t), label: `${t / 1024}K tokens` }))}
                   onChange={(v) => update('contextWindow', Number(v) as Settings['contextWindow'])}
                 />
-                <div className="text-[0.72rem] text-muted">
+                <div className="text-[0.84rem] text-muted">
                   Used: <span className="text-soft">{lastCtxUsed.toLocaleString()} / {settings.contextWindow.toLocaleString()}</span>{' '}
                   tokens ({ctxPct.toFixed(1)}%)
                 </div>
@@ -386,12 +386,12 @@ export function Sidebar({
                   testingValue={testingVoice ?? null}
                 />
                 {onTestVoice && (
-                  <div className="text-[0.72rem] text-faint">
+                  <div className="text-[0.84rem] text-faint">
                     Open the menu and press ▶ next to any voice to hear a sample.
                   </div>
                 )}
                 {capabilities.length > 0 && (
-                  <div className="text-[0.72rem] text-faint">
+                  <div className="text-[0.84rem] text-faint">
                     Attachments: {capabilities.includes('vision') ? 'images' : ''}
                     {capabilities.includes('vision') && capabilities.includes('audio') ? ', ' : ''}
                     {capabilities.includes('audio') ? 'audio' : ''}
@@ -431,7 +431,7 @@ export function Sidebar({
                   onChange={(e) => update('temperature', Number(e.target.value))}
                   className="w-full accent-brand-blue"
                 />
-                <div className="text-right text-[0.72rem] text-muted">{settings.temperature.toFixed(1)}</div>
+                <div className="text-right text-[0.84rem] text-muted">{settings.temperature.toFixed(1)}</div>
               </div>
 
               <div className="space-y-1.5">
@@ -447,7 +447,7 @@ export function Sidebar({
               <div className="h-px bg-surfacehover" />
 
               <Section title="Cloud providers">
-                <p className="text-[0.7rem] text-faint">
+                <p className="text-[0.82rem] text-faint">
                   Optional cloud providers (disabled by default for 100% local operation).
                 </p>
                 <Toggle
@@ -466,7 +466,7 @@ export function Sidebar({
                       placeholder="tvly-…"
                       className="w-full rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
                     />
-                    <div className="text-[0.68rem] text-faint">
+                    <div className="text-[0.8rem] text-faint">
                       Optional. Used for this session; blank falls back to backend TAVILY_API_KEY, then DuckDuckGo.
                     </div>
                   </div>
@@ -496,7 +496,7 @@ export function Sidebar({
                 {unloadBusy ? <Loader2 size={14} className="animate-spin" /> : <Power size={14} />}
                 Offload all Ollama models
               </button>
-              {unloadMsg && <div className="text-[0.72rem] text-muted">{unloadMsg}</div>}
+              {unloadMsg && <div className="text-[0.84rem] text-muted">{unloadMsg}</div>}
             </>
           )}
         </div>

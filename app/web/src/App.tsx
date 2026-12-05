@@ -32,6 +32,7 @@ import type {
 import {
   fileToBase64,
   popCompleteSentences,
+  stripMarkdownForSpeech,
   uid,
   voiceToProvider,
 } from './lib/utils'
@@ -402,8 +403,9 @@ export default function App() {
           // order (each enqueue is awaited so audio never plays out of order).
           const stream = ttsStream.current
           ttsStream.current = null
-          const { ready } = popCompleteSentences(accumulator + '\n')
-          const sentences = (ready.length ? ready : accumulator.trim() ? [accumulator.trim()] : []).filter(
+          const spoken = stripMarkdownForSpeech(accumulator)
+          const { ready } = popCompleteSentences(spoken + '\n')
+          const sentences = (ready.length ? ready : spoken ? [spoken] : []).filter(
             (s) => /[\p{L}]/u.test(s),
           )
           void (async () => {
@@ -457,11 +459,13 @@ export default function App() {
 
   // One-shot speech synthesis for a given voice; returns a blob URL.
   const synthesizeBlob = useCallback(async (voice: string, text: string): Promise<string> => {
+    const spoken = stripMarkdownForSpeech(text)
+    if (!spoken) throw new Error('Nothing to speak')
     const provider = voiceToProvider(voice)
     const body =
       provider === 'ollama'
-        ? { provider: 'ollama', model: 'lfm3-omni:latest', input: text.slice(0, 4096) }
-        : { provider, voice, input: text.slice(0, 4096) }
+        ? { provider: 'ollama', model: 'lfm3-omni:latest', input: spoken.slice(0, 4096) }
+        : { provider, voice, input: spoken.slice(0, 4096) }
     const res = await fetch(`${API_BASE}/speech`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -475,14 +479,18 @@ export default function App() {
   // "Listen" builds a Streamlit-style visible audio player on the message.
   const handleSpeak = useCallback(
     async (messageId: string, text: string) => {
-      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, speaking: true } : m)))
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, speaking: true, audioError: undefined } : m)),
+      )
       try {
         const url = await synthesizeBlob(settings.ttsVoice, text)
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? { ...m, audioUrl: url, speaking: false } : m)),
         )
       } catch {
-        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, speaking: false } : m)))
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, speaking: false, audioError: true } : m)),
+        )
       }
     },
     [settings.ttsVoice, synthesizeBlob],
@@ -583,7 +591,7 @@ export default function App() {
                 Local LLM Chatbot
               </span>
             </div>
-            <div className="flex items-center gap-2 text-[0.78rem] text-muted">
+            <div className="flex items-center gap-2 text-[0.88rem] text-muted">
               {backendDown && (
                 <span className="flex items-center gap-1 text-red-400/80">
                   <WifiOff size={12} /> offline
