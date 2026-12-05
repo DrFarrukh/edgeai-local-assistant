@@ -303,20 +303,6 @@ export function Composer({
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-7">
-      {onUseLocation && (
-        <div className="mb-2 flex justify-center">
-          <button
-            type="button"
-            onClick={onUseLocation}
-            disabled={locating}
-            className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[0.78rem] text-muted hover:text-soft hover:border-brand-blue/40 transition-colors disabled:opacity-60"
-            title="Share your location for accurate local/weather answers"
-          >
-            {locating ? <Loader2 size={12} className="animate-spin" /> : <MapPin size={12} />}
-            {location ? location : locating ? 'Getting location…' : 'Use my location'}
-          </button>
-        </div>
-      )}
       {attachments.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2">
           {attachments.map((a) => (
@@ -507,6 +493,30 @@ export function Composer({
                 </div>
               )}
             </div>
+          )}
+
+          {/* Location (minimal pin) */}
+          {onUseLocation && (
+            <button
+              type="button"
+              onClick={onUseLocation}
+              disabled={locating}
+              className={[
+                'flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40',
+                location
+                  ? 'text-brand-blue bg-brand-blue/10 hover:bg-brand-blue/15'
+                  : 'text-muted hover:bg-surfacehover hover:text-soft',
+              ].join(' ')}
+              title={
+                locating
+                  ? 'Getting location…'
+                  : location
+                    ? `Location: ${location}. Click to update.`
+                    : 'Use my location for accurate local/weather answers'
+              }
+            >
+              {locating ? <Loader2 size={17} className="animate-spin" /> : <MapPin size={17} />}
+            </button>
           )}
 
           {/* Attach */}

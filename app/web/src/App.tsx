@@ -51,6 +51,32 @@ import {
   type Conversation,
 } from './lib/history'
 
+/** Conversation id currently encoded in the URL (?c=<id>), if any. */
+function conversationIdFromUrl(): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get('c')
+  } catch {
+    return null
+  }
+}
+
+/** Reflect the active conversation in the URL, like ChatGPT/Gemini/DeepSeek.
+ *  Uses pushState for real navigations (back/forward aware) and replaceState
+ *  for in-place updates (first message of a new chat). */
+function setConversationUrl(id: string | null, mode: 'push' | 'replace' = 'push') {
+  try {
+    const url = new URL(window.location.href)
+    if (id) url.searchParams.set('c', id)
+    else url.searchParams.delete('c')
+    const next = url.pathname + url.search + url.hash
+    if (next === window.location.pathname + window.location.search + window.location.hash) return
+    if (mode === 'replace') window.history.replaceState({ c: id }, '', next)
+    else window.history.pushState({ c: id }, '', next)
+  } catch {
+    /* ignore */
+  }
+}
+
 function SettingsStore() {
   const [settings, setSettings] = useState<Settings>(() => {
     try {
@@ -139,16 +165,48 @@ export default function App() {
   useEffect(() => {
     const convos = loadConversations()
     setConversations(convos)
+    const urlId = conversationIdFromUrl()
     const savedId = loadCurrentId()
-    const active = convos.find((c) => c.id === savedId) ?? convos[0]
+    const active =
+      convos.find((c) => c.id === urlId) ??
+      convos.find((c) => c.id === savedId) ??
+      convos[0]
     if (active) {
       setCurrentId(active.id)
       setMessages(hydrateMessages(active.messages))
+      setConversationUrl(active.id, 'replace')
     } else {
       const id = uid()
       setCurrentId(id)
       setMessages([])
+      setConversationUrl(null, 'replace')
     }
+  }, [])
+
+  // Back/forward: load whatever conversation the URL now points to.
+  useEffect(() => {
+    const onPop = () => {
+      abortRef.current?.abort()
+      setSpeaking(null)
+      ttsPlayerRef.current?.stop()
+      const id = conversationIdFromUrl()
+      const convo = id ? loadConversations().find((c) => c.id === id) : undefined
+      if (convo) {
+        setCurrentId(convo.id)
+        setMessages(hydrateMessages(convo.messages))
+        saveCurrentId(convo.id)
+      } else {
+        // No id in URL (e.g. back to "New chat"): start a fresh, unsaved chat.
+        setCurrentId(uid())
+        setMessages([])
+      }
+      setLiveContent('')
+      setLiveThinking('')
+      setLiveSteps([])
+      setLiveImages([])
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
   }, [])
 
   // Persist the active conversation whenever messages change.
@@ -180,6 +238,8 @@ export default function App() {
       return next
     })
     saveCurrentId(currentId)
+    // Once a chat has content, reflect it in the URL (?c=<id>) in place.
+    if (messages.length > 0) setConversationUrl(currentId, 'replace')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, currentId])
 
@@ -713,6 +773,8 @@ export default function App() {
           }
         }
         await audio.play()
+        // Show the floating play/pause/stop pill at the top-right for this playback.
+        setSpeaking({ source: 'listen' })
       } catch {
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? { ...m, speaking: false, audioError: true } : m)),
@@ -770,6 +832,7 @@ export default function App() {
     setLiveThinking('')
     setLiveSteps([])
     setLiveImages([])
+    setConversationUrl(null, 'push')
   }, [])
 
   const openConversation = useCallback((id: string) => {
@@ -785,6 +848,7 @@ export default function App() {
     setLiveSteps([])
     setLiveImages([])
     setSidebarOpen(false)
+    setConversationUrl(id, 'push')
   }, [])
 
   const deleteConversation = useCallback(
