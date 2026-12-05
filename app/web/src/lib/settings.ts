@@ -33,7 +33,6 @@ export const KOKORO_VOICES: Record<string, string> = {
   af_bella: 'Bella (Natural female — Local Kokoro)',
   af_nova: 'Nova (Clear female — Local Kokoro)',
   af_sky: 'Sky (Bright female — Local Kokoro)',
-  ollama: 'Local Ollama (lfm3-omni)',
 }
 
 export const VERTEX_VOICES: Record<string, string> = {

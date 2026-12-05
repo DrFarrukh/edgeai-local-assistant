@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowUp, Paperclip, Mic, MicOff, X, Square, ImageIcon, AudioLines } from 'lucide-react'
-import { cn, isAudioFile } from '../lib/utils'
+import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus } from 'lucide-react'
+import { isAudioFile, float32ToWav, blobToBase64 } from '../lib/utils'
+import { transcribeAudio } from '../lib/api'
 
 export interface PendingAttachment {
   id: string
@@ -23,13 +24,19 @@ export function Composer({ onSend, disabled, streaming, onStop }: ComposerProps)
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [recording, setRecording] = useState(false)
   const [recordSecs, setRecordSecs] = useState(0)
+  const [transcribing, setTranscribing] = useState(false)
+  const [liveCaption, setLiveCaption] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const audioInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const recorderRef = useRef<MediaRecorder | null>(null)
-  const chunksRef = useRef<Blob[]>([])
   const streamRef = useRef<MediaStream | null>(null)
   const timerRef = useRef<number | null>(null)
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const analyserRef = useRef<AnalyserNode | null>(null)
+  const pcmRef = useRef<Float32Array[]>([])
+  const sampleRateRef = useRef(48000)
+  const sttTimerRef = useRef<number | null>(null)
+  const captionBaseRef = useRef('') // typed text at record start (kept intact)
 
   const addFiles = (files: FileList | null) => {
     if (!files) return
@@ -55,56 +62,137 @@ export function Composer({ onSend, disabled, streaming, onStop }: ComposerProps)
     })
   }
 
-  const addAudioBlob = (blob: Blob, ext = 'webm') => {
-    const file = new File([blob], `recording-${Date.now()}.${ext}`, { type: blob.type || 'audio/webm' })
-    setAttachments((prev) => [...prev, { id: crypto.randomUUID(), file, isAudio: true }])
+
+  // Merge accumulated PCM chunks into one Float32Array.
+  const mergedPcm = () => {
+    const parts = pcmRef.current
+    if (!parts.length) return new Float32Array(0)
+    let len = 0
+    for (const p of parts) len += p.length
+    const out = new Float32Array(len)
+    let off = 0
+    for (const p of parts) {
+      out.set(p, off)
+      off += p.length
+    }
+    return out
   }
 
+  // Send the audio captured so far to the transcriber for a live partial caption.
+  const transcribeSoFar = async () => {
+    if (!pcmRef.current.length) return
+    try {
+      setTranscribing(true)
+      const wav = float32ToWav(mergedPcm(), sampleRateRef.current)
+      const b64 = await blobToBase64(wav)
+      const t = (await transcribeAudio(b64)).trim()
+      if (t) {
+        setLiveCaption(t)
+        // Show the live transcript in the textarea, keeping any typed prefix.
+        setText(() => captionBaseRef.current + (captionBaseRef.current ? ' ' : '') + t)
+      }
+    } catch {
+      /* ignore transient errors */
+    } finally {
+      setTranscribing(false)
+    }
+  }
+
+  const drawWaveform = (canvas: HTMLCanvasElement, analyser: AnalyserNode) => {
+    const ctx2d = canvas.getContext('2d')
+    if (!ctx2d) return
+    const data = new Uint8Array(analyser.frequencyBinCount)
+    const render = () => {
+      if (!analyserRef.current) return
+      analyser.getByteTimeDomainData(data)
+      const w = canvas.width
+      const h = canvas.height
+      ctx2d.clearRect(0, 0, w, h)
+      ctx2d.lineWidth = 2
+      const grad = ctx2d.createLinearGradient(0, 0, w, 0)
+      grad.addColorStop(0, '#4285f4')
+      grad.addColorStop(0.5, '#9b72cb')
+      grad.addColorStop(1, '#d96570')
+      ctx2d.strokeStyle = grad
+      ctx2d.beginPath()
+      const slice = w / data.length
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128
+        const y = h / 2 + v * (h / 2) * 0.9
+        const x = i * slice
+        if (i === 0) ctx2d.moveTo(x, y)
+        else ctx2d.lineTo(x, y)
+      }
+      ctx2d.stroke()
+      if (analyserRef.current) requestAnimationFrame(render)
+    }
+    render()
+  }
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+
   const stopRecording = (discard = false) => {
-    const rec = recorderRef.current
-    recorderRef.current = null
     if (timerRef.current) {
       window.clearInterval(timerRef.current)
       timerRef.current = null
     }
+    if (sttTimerRef.current) {
+      window.clearInterval(sttTimerRef.current)
+      sttTimerRef.current = null
+    }
     setRecordSecs(0)
     setRecording(false)
-    if (rec && rec.state !== 'inactive') {
-      if (discard) {
-        rec.onstop = null
-      }
-      rec.stop()
-    }
+    analyserRef.current = null
     streamRef.current?.getTracks().forEach((t) => t.stop())
     streamRef.current = null
+    void audioCtxRef.current?.close().catch(() => {})
+    audioCtxRef.current = null
+    if (discard) {
+      pcmRef.current = []
+      setLiveCaption('')
+      return
+    }
+    // Final transcription pass once recording stops.
+    void transcribeSoFar()
   }
 
   const startRecording = async () => {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      // Fallback: audio file picker if the browser can't record.
+    if (!navigator.mediaDevices?.getUserMedia) {
       audioInputRef.current?.click()
       return
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       streamRef.current = stream
-      const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : ''
-      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined)
-      chunksRef.current = []
-      rec.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data)
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      const audioCtx = new Ctx()
+      audioCtxRef.current = audioCtx
+      sampleRateRef.current = audioCtx.sampleRate
+      const source = audioCtx.createMediaStreamSource(stream)
+      const analyser = audioCtx.createAnalyser()
+      analyser.fftSize = 1024
+      analyserRef.current = analyser
+      source.connect(analyser)
+      // ScriptProcessor captures raw PCM for WAV encoding + live transcription.
+      const processor = audioCtx.createScriptProcessor(4096, 1, 1)
+      pcmRef.current = []
+      processor.onaudioprocess = (e) => {
+        const input = e.inputBuffer.getChannelData(0)
+        pcmRef.current.push(new Float32Array(input))
       }
-      rec.onstop = () => {
-        if (chunksRef.current.length) {
-          addAudioBlob(new Blob(chunksRef.current, { type: mime || 'audio/webm' }))
-        }
-        chunksRef.current = []
-      }
-      recorderRef.current = rec
-      rec.start()
+      source.connect(processor)
+      processor.connect(audioCtx.destination)
+
+      captionBaseRef.current = text.trim()
+      setLiveCaption('')
       setRecording(true)
       setRecordSecs(0)
       timerRef.current = window.setInterval(() => setRecordSecs((s) => s + 1), 1000)
+      // Live transcription every ~1.3s (Claude-style streaming caption).
+      sttTimerRef.current = window.setInterval(() => void transcribeSoFar(), 1300)
+      // Canvas mounts after the recording state renders; start drawing next frame.
+      requestAnimationFrame(() => {
+        if (canvasRef.current && analyserRef.current) drawWaveform(canvasRef.current, analyser)
+      })
     } catch {
       // Permission denied or unavailable — fall back to file picker.
       audioInputRef.current?.click()
@@ -177,96 +265,99 @@ export function Composer({ onSend, disabled, streaming, onStop }: ComposerProps)
           ))}
         </div>
       )}
-      <div className="flex items-end gap-2 rounded-2xl border border-linestrong bg-surface px-2.5 py-2 shadow-lg shadow-black/30 focus-within:border-brand-blue/40">
-        <input
-          ref={fileRef}
-          type="file"
-          accept={ACCEPT}
-          multiple
-          hidden
-          onChange={(e) => {
-            addFiles(e.target.files)
-            e.target.value = ''
-          }}
-        />
-        <input
-          ref={audioInputRef}
-          type="file"
-          accept="audio/*"
-          hidden
-          onChange={(e) => {
-            addFiles(e.target.files)
-            e.target.value = ''
-          }}
-        />
+      {/* Gemini-style single rounded pill */}
+      <div className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-1.5 shadow-lg shadow-black/20 focus-within:border-brand-blue/40">
+        <input ref={fileRef} type="file" accept={ACCEPT} multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+        <input ref={audioInputRef} type="file" accept="audio/*" hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+
         <button
           type="button"
           onClick={() => fileRef.current?.click()}
           disabled={disabled}
-          className="rounded-lg p-2 text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-40"
-          title="Attach image or audio"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-40"
+          title="Add files (image / audio)"
         >
-          <Paperclip size={18} />
+          <Plus size={20} />
         </button>
-        <textarea
-          ref={textareaRef}
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value)
-            autoGrow(e.target)
-          }}
-          onKeyDown={onKeyDown}
-          rows={1}
-          disabled={disabled}
-          placeholder="Type your message, or attach an image / audio clip…"
-          className="max-h-[200px] flex-1 resize-none bg-transparent py-2 text-[1rem] text-soft placeholder:text-faint outline-none disabled:opacity-50"
-        />
-        {recording && (
-          <span className="flex items-center gap-1.5 rounded-lg bg-red-500/15 px-2 py-1 text-xs text-red-400">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
-            {Math.floor(recordSecs / 60)}:{(recordSecs % 60).toString().padStart(2, '0')}
-          </span>
+
+        {recording ? (
+          <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
+            <canvas ref={canvasRef} width={240} height={26} className="h-[26px] min-w-0 flex-1" />
+            <span className="shrink-0 font-mono text-xs text-red-400">
+              {Math.floor(recordSecs / 60)}:{(recordSecs % 60).toString().padStart(2, '0')}
+            </span>
+          </div>
+        ) : (
+          <textarea
+            ref={textareaRef}
+            value={text}
+            onChange={(e) => { setText(e.target.value); autoGrow(e.target) }}
+            onKeyDown={onKeyDown}
+            rows={1}
+            disabled={disabled}
+            placeholder="Ask anything, or attach an image / audio…"
+            className="max-h-[200px] min-w-0 flex-1 resize-none bg-transparent py-2 text-[1rem] text-soft placeholder:text-faint outline-none disabled:opacity-50"
+          />
         )}
-        <button
-          type="button"
-          onClick={toggleRecording}
-          disabled={disabled}
-          className={cn(
-            'rounded-lg p-2 transition-colors disabled:opacity-40',
-            recording
-              ? 'bg-red-500/20 text-red-500'
-              : 'text-muted hover:bg-surfacehover hover:text-soft',
-          )}
-          title={recording ? 'Stop recording' : 'Record voice message'}
-        >
-          {recording ? <MicOff size={18} /> : <Mic size={18} />}
-        </button>
-        {streaming ? (
+
+        {/* While recording: stop (next to mic). While streaming: stop. Else: mic / send. */}
+        {recording ? (
+          <>
+            <button
+              type="button"
+              onClick={() => stopRecording()}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surfacehover text-app hover:bg-surface2 transition-colors"
+              title="Stop dictation"
+            >
+              <Square size={14} fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              onClick={() => { stopRecording(); setTimeout(() => textareaRef.current?.focus(), 0) }}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-blue text-white hover:bg-brand-blue/90 transition-colors"
+              title="Use transcript"
+            >
+              <ArrowUp size={18} />
+            </button>
+          </>
+        ) : streaming ? (
           <button
             type="button"
             onClick={onStop}
-            className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-500/80 text-white hover:bg-red-500 transition-colors"
-            title="Stop"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-500/80 text-white hover:bg-red-500 transition-colors"
+            title="Stop generating"
           >
             <Square size={14} fill="currentColor" />
           </button>
-        ) : (
+        ) : text.trim() || attachments.length ? (
           <button
             type="button"
             onClick={submit}
-            disabled={disabled || (!text.trim() && attachments.length === 0)}
-            className={cn(
-              'flex h-9 w-9 items-center justify-center rounded-xl transition-colors',
-              text.trim() || attachments.length
-                ? 'bg-brand-blue text-white hover:bg-brand-blue/90'
-                : 'bg-surfacehover text-faint',
-            )}
+            disabled={disabled}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-blue text-white hover:bg-brand-blue/90 transition-colors"
             title="Send"
           >
             <ArrowUp size={18} />
           </button>
+        ) : (
+          <button
+            type="button"
+            onClick={toggleRecording}
+            disabled={disabled}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-40"
+            title="Use microphone"
+          >
+            <Mic size={18} />
+          </button>
         )}
       </div>
+      {recording && (
+        <div className="mt-1.5 flex items-center gap-2 px-3 text-xs text-muted">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+          {transcribing ? <Loader2 size={12} className="animate-spin" /> : null}
+          <span className="truncate">{liveCaption || (transcribing ? 'Transcribing…' : 'Listening… speak now')}</span>
+        </div>
+      )}
     </div>
   )
 }
