@@ -399,12 +399,6 @@ export function Sidebar({
                   onChange={(v) => update('enableVertex', v)}
                   help="Allow selecting Vertex AI Google Search grounding and Gemini TTS voices."
                 />
-                <Toggle
-                  label="Enable Cloud Models"
-                  checked={settings.enableCloudModels}
-                  onChange={(v) => update('enableCloudModels', v)}
-                  help="Add Vertex MaaS (DeepSeek, Llama, Qwen) and Google AI Studio (Gemini Flash-Lite) models."
-                />
               </Section>
 
               <div className="h-px bg-surfacehover" />

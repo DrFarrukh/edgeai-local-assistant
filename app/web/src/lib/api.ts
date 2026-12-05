@@ -2,7 +2,6 @@ import type {
   CapabilitiesResponse,
   ChatChunk,
   ChatRequest,
-  CloudModelsResponse,
   ModelsResponse,
   SpeechProvider,
   SpeechStreamItem,
@@ -30,9 +29,6 @@ export async function fetchModels(): Promise<ModelsResponse> {
   return json<ModelsResponse>(await fetch(`${API_BASE}/models`))
 }
 
-export async function fetchCloudModels(): Promise<CloudModelsResponse> {
-  return json<CloudModelsResponse>(await fetch(`${API_BASE}/models/cloud`))
-}
 
 export async function fetchCapabilities(model: string): Promise<CapabilitiesResponse> {
   return json<CapabilitiesResponse>(

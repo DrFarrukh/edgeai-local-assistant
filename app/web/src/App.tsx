@@ -9,7 +9,6 @@ import {
   API_BASE,
   createSpeechStream,
   fetchCapabilities,
-  fetchCloudModels,
   fetchModels,
   fetchThinkingOptions,
   streamChat,
@@ -23,7 +22,6 @@ import {
   curateModels,
   DEFAULT_SETTINGS,
   RECOMMENDED_SYSTEM_PROMPT,
-  isCloudModel,
   pickDefaultModel,
   visibleModels,
   type Settings,
@@ -316,15 +314,7 @@ export default function App() {
     setModelsError(null)
     try {
       const res = await fetchModels()
-      let list = res.models ?? []
-      if (settings.enableCloudModels) {
-        try {
-          const cloud = await fetchCloudModels()
-          list = [...list, ...(cloud.vertex ?? []), ...(cloud.aistudio ?? [])]
-        } catch {
-          /* ignore */
-        }
-      }
+      const list = res.models ?? []
       setAllModels(list)
       setBackendDown(false)
       const shown = visibleModels(list, settings.showAllModels)
@@ -338,12 +328,12 @@ export default function App() {
     } finally {
       setModelsLoading(false)
     }
-  }, [settings.enableCloudModels, settings.showAllModels, settings.model, update])
+  }, [settings.showAllModels, settings.model, update])
 
   useEffect(() => {
     void loadModels()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.enableCloudModels])
+  }, [])
 
   // Re-evaluate default model when the filtered list changes.
   const displayedModels = useMemo(
@@ -371,12 +361,6 @@ export default function App() {
   useEffect(() => {
     const model = settings.model
     if (!model) return
-    if (isCloudModel(model)) {
-      setCapabilities([])
-      setThinkLevels([])
-      setThinkingSupported(false)
-      return
-    }
     let cancelled = false
     ;(async () => {
       try {
@@ -535,7 +519,7 @@ export default function App() {
       }
 
       const needs: string[] = []
-      if (hasImage && isCloudModel(settings.model) && !caps.includes('vision')) needs.push('vision')
+      if (hasImage && !caps.includes('vision')) needs.push('vision')
       let forwardImages = imageB64
       if (hasAudio && !caps.includes('audio')) {
         if (prompt.trim()) {

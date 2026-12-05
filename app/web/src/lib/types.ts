@@ -152,10 +152,6 @@ export interface GenerationStats {
 export interface ModelsResponse {
   models: string[]
 }
-export interface CloudModelsResponse {
-  vertex: string[]
-  aistudio: string[]
-}
 export interface CapabilitiesResponse {
   capabilities: string[]
 }

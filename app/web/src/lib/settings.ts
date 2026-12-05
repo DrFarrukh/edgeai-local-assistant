@@ -18,7 +18,6 @@ export interface Settings {
   showAllModels: boolean
   enableTavily: boolean
   enableVertex: boolean
-  enableCloudModels: boolean
 }
 
 export const CTX_OPTIONS: ContextWindow[] = [32768, 65536, 131072]
@@ -49,9 +48,6 @@ const MODEL_LABELS: Record<string, string> = {
   'qwen3.5:9b': 'Qwen 3.5 9b',
   'qwen35-9b-128k-iq4xs:latest': 'Qwen + LFM',
   'lfm3-vl:latest': 'LFM 3',
-  'vertexgemini:gemini-4-hydrogen': 'Hydrogen (Vertex)',
-  'vertexgemini:gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
-  'aistudio:gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite (AI Studio)',
 }
 
 export function modelLabel(model: string | undefined): string {
@@ -69,10 +65,7 @@ const CURATED_LOCAL = [
 ]
 
 export function curateModels(models: string[]): string[] {
-  const cloud = models.filter((m) => m.startsWith('vertexgemini:') || m.startsWith('aistudio:'))
-  const local = CURATED_LOCAL.filter((m) => models.includes(m))
-  // Keep any extra cloud models, curated local first.
-  return [...local, ...cloud]
+  return CURATED_LOCAL.filter((m) => models.includes(m))
 }
 
 export const PREFERRED_MODEL = 'qwen35-9b-128k-iq4xs:latest'
@@ -148,11 +141,6 @@ export const DEFAULT_SETTINGS: Settings = {
   showAllModels: false,
   enableTavily: false,
   enableVertex: false,
-  enableCloudModels: false,
-}
-
-export function isCloudModel(model: string): boolean {
-  return model.startsWith('vertex:') || model.startsWith('aistudio:')
 }
 
 export function visibleModels(all: string[], showAll: boolean): string[] {
