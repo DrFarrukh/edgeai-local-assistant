@@ -1,11 +1,14 @@
-"""Web image search: Unsplash (needs UNSPLASH_ACCESS_KEY), then Wikimedia Commons
-(no key — great for places, landmarks, objects, people), then Openverse (CC images).
+"""Web image search (no API key required by default).
 
-Returns a small list of {url, alt, source, credit} dicts for inline display in replies.
+Order: Unsplash (if UNSPLASH_ACCESS_KEY set) -> DuckDuckGo Images (real web
+photos, no key) -> Wikimedia Commons (real photos, no key) -> Openverse (CC).
+
+Returns a small list of {url, alt, source, credit} dicts for inline display.
 """
 
 import logging
 import os
+import re
 from typing import Dict, List
 
 import httpx
@@ -15,6 +18,48 @@ logger = logging.getLogger(__name__)
 UNSPLASH_SEARCH_URL = "https://api.unsplash.com/search/photos"
 COMMONS_API_URL = "https://commons.wikimedia.org/w/api.php"
 OPENVERSE_SEARCH_URL = "https://api.openverse.org/v1/images/"
+DDG_HOME = "https://duckduckgo.com/"
+DDG_IMG = "https://duckduckgo.com/i.js"
+_BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+)
+
+
+async def _search_duckduckgo(query: str, max_results: int) -> List[Dict[str, str]]:
+    """DuckDuckGo image search (keyless) — returns real web photos."""
+    async with httpx.AsyncClient(
+        timeout=15, headers={"User-Agent": _BROWSER_UA}, follow_redirects=True
+    ) as client:
+        home = await client.get(DDG_HOME, params={"q": query})
+        m = re.search(r'vqd=["\']([\d-]+)["\']', home.text) or re.search(r"vqd=([\d-]+)", home.text)
+        if not m:
+            return []
+        vqd = m.group(1)
+        resp = await client.get(
+            DDG_IMG,
+            params={"q": query, "vqd": vqd, "f": ",,,", "o": "json"},
+            headers={"Referer": DDG_HOME},
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    results: List[Dict[str, str]] = []
+    for item in data.get("results", []):
+        url = item.get("image") or item.get("thumbnail")
+        if not url:
+            continue
+        results.append(
+            {
+                "url": url,
+                "alt": (item.get("title") or query).strip()[:140],
+                "source": item.get("url") or url,
+                "credit": (item.get("source") or "web").title(),
+            }
+        )
+        if len(results) >= max_results:
+            break
+    return results
+
 
 
 async def _search_unsplash(query: str, access_key: str, max_results: int) -> List[Dict[str, str]]:
@@ -132,7 +177,14 @@ async def search_images(query: str, max_results: int = 3) -> List[Dict[str, str]
             if results:
                 return results
         except Exception as exc:  # pragma: no cover - network dependent
-            logger.warning("Unsplash image search failed, trying Wikimedia Commons: %s", exc)
+            logger.warning("Unsplash image search failed, trying DuckDuckGo: %s", exc)
+    # DuckDuckGo: real web photos, keyless. Primary source.
+    try:
+        results = await _search_duckduckgo(query, max_results)
+        if results:
+            return results
+    except Exception as exc:  # pragma: no cover - network dependent
+        logger.warning("DuckDuckGo image search failed, trying Wikimedia Commons: %s", exc)
     try:
         results = await _search_commons(query, max_results)
         if results:

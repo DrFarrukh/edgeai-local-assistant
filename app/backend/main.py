@@ -40,7 +40,9 @@ def _image_query(text: str) -> str:
     # Drop common question/filler openers.
     q = _re.sub(
         r"\b(?:what|who|where|when|why|how|is|are|was|were|a|an|the|please|can|could|you|tell|me|"
-        r"about|show|give|explain|describe|of|to|do|does|and)\b",
+        r"about|show|give|explain|describe|of|to|do|does|and|"
+        r"images?|pictures?|photos?|photographs?|real|realistic|actual|"
+        r"some|any|more|find|search|look|up|want|would|like|see)\b",
         " ",
         q,
         flags=_re.IGNORECASE,
@@ -53,33 +55,54 @@ def _image_query(text: str) -> str:
     return q or text.strip()[:40]
 
 
-def _pick_best_image(candidates: list[dict], query: str) -> dict | None:
-    """Choose the single most relevant, complete-looking image for `query`.
+def _pick_best_images(candidates: list[dict], query: str, limit: int = 4) -> list[dict]:
+    """Pick the top N most relevant **photographs** for `query` (Gemini-style row).
 
-    Scores by how many query words appear in the title/alt text; penalizes
-    likely-irrelevant results (e.g. "fish" when the query is "cat").
+    Scores by how many query words appear in the title/alt text; strongly
+    penalizes illustrations/drawings/clipart and likely-irrelevant results
+    (e.g. "fish" when the query is "cat"). Returns photos first, drawings only
+    if nothing better exists.
     """
     if not candidates:
-        return None
+        return []
     qwords = [w.lower() for w in query.split() if len(w) >= 3]
-    best = None
-    best_score = -1.0
-    for im in candidates:
+    non_photo = (
+        "drawing", "illustration", "sketch", "cartoon", "stylized", "vector",
+        "clip art", "clipart", "diagram", "icon", "logo", "seal", "crest",
+        "painting", "engraving", "lithograph", "silhouette", "artwork", "line art",
+        "map of", "chart", "graph", "figure ",
+    )
+
+    def score_of(idx: int, im: dict) -> float:
         hay = f"{im.get('alt', '')} {im.get('credit', '')}".lower()
-        score = 0.0
+        url = (im.get("url") or "").lower()
+        s = 0.0
         for w in qwords:
             if w in hay:
-                score += 2.0
-        # Prefer results whose title *starts with* the query term.
+                s += 2.0
         if qwords and hay.strip().startswith(qwords[0]):
-            score += 1.0
-        # Penalize clearly different subjects/words.
-        if any(bad in hay for bad in ("fish", "logo", "icon", "seal", "crest", "diagram", "map of")):
-            score -= 3.0
-        if score > best_score:
-            best_score = score
-            best = im
-    return best if best_score >= 0 else candidates[0]
+            s += 1.0
+        if any(bad in hay for bad in non_photo):
+            s -= 8.0
+        if url.endswith(".svg") or "/drawing/" in url or "-drawing" in url:
+            s -= 8.0
+        if "fish" in hay and "cat" in qwords:
+            s -= 3.0
+        s += max(0.0, 1.0 - idx * 0.1)  # earlier results slightly preferred
+        return s
+
+    ranked = sorted(enumerate(candidates), key=lambda p: score_of(p[0], p[1]), reverse=True)
+    picked: list[dict] = []
+    seen: set[str] = set()
+    for _idx, im in ranked:
+        u = im.get("url")
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        picked.append(im)
+        if len(picked) >= limit:
+            break
+    return picked
 
 
 _WEATHER_RE = re.compile(
@@ -580,30 +603,27 @@ async def chat(request: ChatRequest):
                 except Exception as exc:  # pragma: no cover - network dependent
                     logger.warning("Weather fetch failed for %r: %s", weather_place, exc)
             # When web search is on, always try to pull a few illustrative images
-            # for the user's question up front — independent of whether the model
-            # decides to call web_search/image_search. This is what makes images
-            # reliably appear in replies.
-            # When web search is on, pull ONE best illustrative image for the
-            # user's question up front — independent of whether the model calls
-            # web_search/image_search. This is what makes images reliably appear.
+            # When web search is on, pull a few illustrative PHOTOS for the
+            # user's question up front (Gemini-style row) — independent of whether
+            # the model calls web_search/image_search.
             if request.web_search and last_user_message.strip():
                 try:
                     img_query = _image_query(last_user_message)
-                    found = await search_images(img_query, max_results=5)
+                    found = await search_images(img_query, max_results=8)
                     found = [im for im in found if im.get("url")]
-                    best = _pick_best_image(found, img_query)
-                    if best:
-                        seen_image_urls.add(best["url"])
-                        yield json.dumps({"search_images": [best]}) + "\n"
-                        # Let the model know which picture is shown (text only, no
-                        # image tokens) so it can reference/caption it naturally.
+                    picks = _pick_best_images(found, img_query, limit=5)
+                    if picks:
+                        for im in picks:
+                            seen_image_urls.add(im["url"])
+                        yield json.dumps({"search_images": picks}) + "\n"
+                        # Let the model know which pictures are shown (text only,
+                        # no image tokens) so it can reference them naturally.
+                        alts = "; ".join(im.get("alt") or img_query for im in picks[:3])
                         loop_messages.append({
                             "role": "system",
                             "content": (
-                                f"An illustrative image is shown to the user with this reply: "
-                                f"\"{best.get('alt') or img_query}\""
-                                + (f" ({best.get('credit')})" if best.get("credit") else "")
-                                + ". You may refer to it briefly; you do not need to describe it in detail."
+                                f"{len(picks)} illustrative photos are shown to the user with this reply: "
+                                f"{alts}. You may refer to them briefly."
                             ),
                         })
                 except Exception as exc:  # pragma: no cover - network dependent

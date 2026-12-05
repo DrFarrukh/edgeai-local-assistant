@@ -14,6 +14,7 @@ import {
   VERTEX_VOICES,
 } from '../lib/settings'
 import type { Settings } from '../lib/settings'
+import type { SearchProvider } from '../lib/types'
 import { cn } from '../lib/utils'
 
 interface SidebarProps {
@@ -339,6 +340,22 @@ export function Sidebar({
                 <p className="text-[0.82rem] text-faint">
                   Optional cloud providers (disabled by default for 100% local operation).
                 </p>
+                <Select
+                  label="Search engine"
+                  value={
+                    settings.searchProvider === 'tavily' && !settings.enableTavily
+                      ? 'ddg'
+                      : settings.searchProvider === 'vertex' && !settings.enableVertex
+                        ? 'ddg'
+                        : settings.searchProvider
+                  }
+                  options={[
+                    { value: 'ddg', label: 'DuckDuckGo (free, no key)' },
+                    ...(settings.enableTavily ? [{ value: 'tavily', label: 'Tavily' }] : []),
+                    ...(settings.enableVertex ? [{ value: 'vertex', label: 'Google Vertex AI' }] : []),
+                  ]}
+                  onChange={(v) => update('searchProvider', v as SearchProvider)}
+                />
                 <Toggle
                   label="Enable Tavily search"
                   checked={settings.enableTavily}

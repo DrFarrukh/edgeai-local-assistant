@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -16,55 +16,9 @@ function MdChunk({ text }: { text: string }) {
   )
 }
 
-/** A single inline image, shown complete (not cropped) with a caption. */
-function InlineImage({ img }: { img: ImageResult }) {
-  return (
-    <figure className="my-2 flex flex-col items-center">
-      <a
-        href={img.source || img.url}
-        target="_blank"
-        rel="noreferrer noopener"
-        className="block max-w-full overflow-hidden rounded-[1.25rem] border border-line bg-surface2"
-        title={img.alt || img.url}
-      >
-        <img
-          src={img.url}
-          alt={img.alt || ''}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          className="max-h-[360px] w-auto max-w-full object-contain"
-          onError={(e) => {
-            const f = e.currentTarget.closest('figure')
-            if (f) (f as HTMLElement).style.display = 'none'
-          }}
-        />
-      </a>
-      {(img.alt || img.credit || img.source) && (
-        <figcaption className="mt-1.5 max-w-full px-1 text-center text-[0.78rem] italic text-muted">
-          {img.alt || 'Image'}
-          {(img.credit || img.source) && (
-            <>
-              {' · '}
-              <a
-                href={img.source}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="not-italic underline decoration-dotted underline-offset-2 hover:text-soft"
-              >
-                {img.credit || 'Source'}
-              </a>
-            </>
-          )}
-        </figcaption>
-      )}
-    </figure>
-  )
-}
-
 /**
- * Render markdown, optionally weaving web images into the flow: one after the
- * first content block, the next after the third block, and any remainder at the
- * end. This keeps images interspersed with text rather than dumped at the tail.
+ * Render markdown, with a Gemini-style image row (a few photos) placed after the
+ * first content block.
  */
 export function Markdown({
   children,
@@ -76,38 +30,82 @@ export function Markdown({
   images?: ImageResult[]
 }) {
   const blocks = useMemo(() => splitBlocks(children), [children])
-  // Keep only the single best (first) image — one complete, relevant picture.
-  const image = (images ?? [])[0]
+  const imgs = (images ?? []).slice(0, 5)
 
   // Streaming: render as one chunk so partial markdown doesn't break apart.
-  if (streaming || !image || blocks.length <= 1) {
+  if (streaming || !imgs.length || blocks.length <= 1) {
     return (
       <div className={streaming ? 'md-body streaming-cursor' : 'md-body'}>
         <MdChunk text={children} />
-        {!streaming && image && (
-          <div className="mt-3">
-            <InlineImage img={image} />
-          </div>
-        )}
+        {!streaming && imgs.length > 0 && <ImageRow images={imgs} />}
       </div>
     )
   }
 
-  // Place the single image after the first content block.
+  // Place the photo row after the first content block.
   return (
     <div className="md-body">
       {blocks.map((block, i) => (
         <div key={i}>
           <MdChunk text={block} />
-          {i === 0 && image && (
-            <div className="mt-3">
-              <InlineImage img={image} />
-            </div>
-          )}
+          {i === 0 && <ImageRow images={imgs} />}
         </div>
       ))}
     </div>
-  )}
+  )
+}
+
+/** Gemini-style horizontal photo strip with captions and a scroll arrow. */
+function ImageRow({ images }: { images: ImageResult[] }) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const scrollRight = () => scrollRef.current?.scrollBy({ left: 340, behavior: 'smooth' })
+  return (
+    <div className="group/row relative my-3">
+      <div
+        ref={scrollRef}
+        className="flex snap-x gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {images.map((img, i) => (
+          <figure key={`${img.url}-${i}`} className="w-[150px] shrink-0 snap-start">
+            <a
+              href={img.source || img.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="block h-[150px] w-[150px] overflow-hidden rounded-2xl border border-line bg-surface2"
+              title={img.alt || img.url}
+            >
+              <img
+                src={img.url}
+                alt={img.alt || ''}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+                onError={(e) => {
+                  const f = e.currentTarget.closest('figure')
+                  if (f) (f as HTMLElement).style.display = 'none'
+                }}
+              />
+            </a>
+            <figcaption className="mt-1.5 line-clamp-2 text-[0.78rem] leading-snug text-muted">
+              {img.alt || 'Image'}
+              {img.credit && <span className="text-faint"> · {img.credit}</span>}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+      {images.length > 3 && (
+        <button
+          type="button"
+          onClick={scrollRight}
+          className="absolute right-1 top-[75px] hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-surface/95 text-soft shadow-md hover:bg-surfacehover group-hover/row:flex"
+          title="More images"
+        >
+          ›
+        </button>
+      )}
+    </div>
+  )
+}
 
 
 /** Split markdown into top-level blocks separated by blank lines, keeping
