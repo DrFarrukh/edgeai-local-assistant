@@ -674,8 +674,9 @@ RUN_CODE_TOOL = {
             "computed numbers or rounded values you need for your final answer to stdout. If the code creates a "
             "matplotlib figure, it is shown to the user automatically (no need to save files). "
             "Plotting tips: draw the FULL curve (e.g. both semicircles for a circle), use "
-            "plt.gca().set_aspect('equal'), sensible xlim/ylim so nothing floats off the curve, "
-            "and annotate points with their coordinates. No network/file access."
+            "plt.gca().set_aspect('equal'), set sensible xlim/ylim around the region of interest "
+            "(for unbounded curves like parabolas, clip ylim just past the vertex/intersections so "
+            "the bounded region isn't squashed), and annotate points with their coordinates. No network/file access."
         ),
         "parameters": {
             "type": "object",
@@ -925,9 +926,9 @@ async def chat(request: ChatRequest):
                 "answer, call `solve_math` or `run_code` BEFORE writing the answer, and always `print()` "
                 "every computed scalar/rounded decimal to stdout — never guess a floating-point number from memory. "
                 "Trust the tool output over your own working and present it."
-                "\n- Use `plot` (or matplotlib in `run_code`; the figure is shown automatically) when "
-                "the user asks to plot/visualize/shade/graph. Even if the user asks to \"write a Python script\", "
-                "still execute it via `run_code` so the figure is rendered. NEVER say you cannot run code or draw plots."
+                "\n- Whenever the user asks to plot/visualize/shade/graph, you MUST execute the plotting "
+                "script via `run_code` (or `plot`) to render the image — even if you also include the script "
+                "in your final response. NEVER say you cannot run code or draw plots."
                 "\n- Use `calculate` for arithmetic, `datetime` for dates/'today'/'days until', and "
                 "`convert` for units — never guess numbers or dates."
                 "\n- Present math results as LaTeX with $...$ or $$...$$. "
@@ -1011,6 +1012,7 @@ async def chat(request: ChatRequest):
             for round_idx in range(max_rounds):
                 pending_tool_calls = []
                 assistant_content = ""
+                round_thinking = ""
                 stream_kwargs = {
                     "model": request.model,
                     "messages": loop_messages,
@@ -1026,6 +1028,8 @@ async def chat(request: ChatRequest):
                 _stream = ollama.chat_stream(**stream_kwargs)
                 async for chunk in _stream:
                     msg = chunk.get("message") or {}
+                    if msg.get("thinking"):
+                        round_thinking += msg["thinking"]
                     if msg.get("content"):
                         assistant_content += msg["content"]
                     if msg.get("tool_calls"):
@@ -1044,6 +1048,14 @@ async def chat(request: ChatRequest):
 
                 made_tool_calls = bool(pending_tool_calls) and round_idx < max_rounds - 1
                 if not made_tool_calls:
+                    # If the model forgot to close </think> and emitted the final
+                    # answer inside thinking, rescue it so the UI doesn't show
+                    # "(No response received.)" and the plot fallback can still run.
+                    if not assistant_content.strip() and round_thinking.strip():
+                        if "</think>" in round_thinking:
+                            assistant_content = round_thinking.split("</think>", 1)[1].strip()
+                        else:
+                            assistant_content = round_thinking.strip()
                     # Final answer: clean it (drop code dumps unless the user asked
                     # for code) and stream as one chunk.
                     final_text = assistant_content
