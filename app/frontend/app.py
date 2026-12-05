@@ -124,15 +124,11 @@ with st.sidebar:
                     if st.session_state.show_all_models:
                         displayed_models = list(available_models)
                     else:
-                        _HIDDEN_SUFFIXES = ("-32k", "-48k", "-64k", "-128k", "-gpu", "iq4xs", "embedding")
+                        _HIDDEN_SUFFIXES = ("-32k", "-48k", "-64k", "-128k", "-gpu", "embedding")
                         displayed_models = [
                             m for m in available_models
-                            if not any(tag in m.lower() for tag in _HIDDEN_SUFFIXES)
+                            if "iq4xs" in m.lower() or not any(tag in m.lower() for tag in _HIDDEN_SUFFIXES)
                         ] or list(available_models)
-                        if st.session_state.deep_research:
-                            for m in available_models:
-                                if "iq4xs" in m.lower() and m not in displayed_models:
-                                    displayed_models.append(m)
                     if st.session_state.enable_cloud_models:
                         try:
                             _cloud = httpx.get(f"{BACKEND_URL}/models/cloud", timeout=5)
@@ -143,8 +139,12 @@ with st.sidebar:
                         except Exception:
                             pass
                     if st.session_state.model not in displayed_models:
-                        preferred = "gemma4:e4b"
-                        st.session_state.model = preferred if preferred in displayed_models else displayed_models[0]
+                        preferred = "qwen35-9b-128k-iq4xs:latest"
+                        fallback = "gemma4:e4b"
+                        st.session_state.model = (
+                            preferred if preferred in displayed_models
+                            else (fallback if fallback in displayed_models else displayed_models[0])
+                        )
                     st.selectbox(
                         "Select Model", displayed_models,
                         key="model",
