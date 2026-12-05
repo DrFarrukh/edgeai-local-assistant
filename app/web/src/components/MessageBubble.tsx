@@ -95,13 +95,7 @@ export function MessageBubble({
 
   return (
     <div className="animate-fade-up">
-      {message.plan && (
-        <div className="mb-2 rounded-xl border border-line bg-surface2/60 px-3 py-2 text-[0.86rem] text-soft">
-          <span className="mr-1 font-semibold text-app">Plan:</span>
-          {message.plan}
-        </div>
-      )}
-      {(message.thinking || (streaming && steps.length > 0)) && (
+      {(message.thinking || message.plan || (streaming && steps.length > 0) || streaming) && (
         <ThinkingPanel
           steps={steps}
           thinking={message.thinking ?? ''}
