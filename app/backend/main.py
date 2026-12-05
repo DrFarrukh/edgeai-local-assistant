@@ -443,16 +443,9 @@ async def chat(request: ChatRequest):
 
     async def stream_generator():
         system_prompt = request.system_prompt
-        # Brief operational guidance appended for every local chat.
-        if not is_cloud:
-            system_prompt = (
-                (system_prompt or "").rstrip()
-                + "\n\nOperational notes:\n"
-                "- If the user asks for local/weather/time-specific info and a 'User location' "
-                "is provided above, use it.\n"
-                "- Prefer clear structure (short headings, bullets, tables for comparisons); "
-                "when you present a table, it will be read aloud as natural sentences."
-            ).strip()
+        # The default system prompt already covers structure, tone, accuracy and
+        # tool use, so we no longer append generic notes here (they'd only
+        # duplicate/contradict the user's prompt).
         try:
             if is_cloud:
                 if request.web_search and last_user_message.strip():

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import {
   KOKORO_VOICES,
+  RECOMMENDED_SYSTEM_PROMPT,
   VERTEX_VOICES,
 } from '../lib/settings'
 import type { Settings } from '../lib/settings'
@@ -325,11 +326,21 @@ export function Sidebar({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-sm text-soft">System prompt</div>
+                <div className="flex items-center justify-between">
+                  <div className="text-sm text-soft">System prompt</div>
+                  <button
+                    type="button"
+                    onClick={() => update('systemPrompt', RECOMMENDED_SYSTEM_PROMPT)}
+                    className="rounded-md px-2 py-0.5 text-[0.75rem] font-medium text-brand-blue hover:bg-brand-blue/10 transition-colors"
+                    title="Replace with the recommended prompt"
+                  >
+                    Reset to recommended
+                  </button>
+                </div>
                 <textarea
                   value={settings.systemPrompt}
                   onChange={(e) => update('systemPrompt', e.target.value)}
-                  rows={4}
+                  rows={10}
                   className="w-full resize-y rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
                 />
               </div>

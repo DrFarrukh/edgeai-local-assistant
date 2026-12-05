@@ -20,6 +20,7 @@ import {
 import {
   CTX_OPTIONS,
   DEFAULT_SETTINGS,
+  RECOMMENDED_SYSTEM_PROMPT,
   isCloudModel,
   pickDefaultModel,
   visibleModels,
@@ -82,7 +83,16 @@ function SettingsStore() {
   const [settings, setSettings] = useState<Settings>(() => {
     try {
       const raw = localStorage.getItem('local-llm-settings')
-      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
+      if (raw) {
+        const merged: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
+        // One-time upgrade: replace the old bare default prompt with the strong
+        // recommended one (only if the user never customized it).
+        const p = (merged.systemPrompt || '').trim()
+        if (!p || p === 'You are a helpful assistant.') {
+          merged.systemPrompt = RECOMMENDED_SYSTEM_PROMPT
+        }
+        return merged
+      }
     } catch {
       /* ignore */
     }
