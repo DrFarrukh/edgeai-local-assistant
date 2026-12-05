@@ -1054,6 +1054,8 @@ export default function App() {
             thinkingEnabled={settings.thinkingEnabled}
             thinkingSupported={thinkingSupported}
             onToggleThinking={(v) => update('thinkingEnabled', v)}
+            autoSpeak={settings.ttsEnabled}
+            onToggleAutoSpeak={(v) => update('ttsEnabled', v)}
           />
         </div>
       </div>

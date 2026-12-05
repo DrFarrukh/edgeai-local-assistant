@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus, ChevronDown, Check, MapPin, Globe, Atom } from 'lucide-react'
+import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus, ChevronDown, Check, MapPin, Globe, Atom, Volume2 } from 'lucide-react'
 import { isAudioFile, float32ToWav, blobToBase64 } from '../lib/utils'
 import { transcribeAudio } from '../lib/api'
 
@@ -27,6 +27,8 @@ interface ComposerProps {
   thinkingEnabled?: boolean
   thinkingSupported?: boolean
   onToggleThinking?: (v: boolean) => void
+  autoSpeak?: boolean
+  onToggleAutoSpeak?: (v: boolean) => void
 }
 
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/webm'
@@ -47,6 +49,8 @@ export function Composer({
   thinkingEnabled,
   thinkingSupported = true,
   onToggleThinking,
+  autoSpeak,
+  onToggleAutoSpeak,
 }: ComposerProps) {
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
@@ -380,6 +384,24 @@ export function Composer({
             >
               <Globe size={15} />
               Search
+            </button>
+          )}
+
+          {/* Auto-speak toggle */}
+          {onToggleAutoSpeak && (
+            <button
+              type="button"
+              onClick={() => onToggleAutoSpeak(!autoSpeak)}
+              className={[
+                'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[0.85rem] font-medium transition-colors',
+                autoSpeak
+                  ? 'border-brand-blue/50 bg-brand-blue/10 text-brand-blue'
+                  : 'border-line bg-transparent text-muted hover:text-soft hover:border-brand-blue/40',
+              ].join(' ')}
+              title={autoSpeak ? 'Auto-speak on — new replies are read aloud' : 'Auto-speak off'}
+            >
+              <Volume2 size={15} />
+              Auto-speak
             </button>
           )}
 
