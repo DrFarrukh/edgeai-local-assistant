@@ -177,6 +177,7 @@ export default function App() {
   const [livePlot, setLivePlot] = useState<PlotFigure | null>(null)
   const [liveMath, setLiveMath] = useState<MathResult | null>(null)
   const [livePlotCheck, setLivePlotCheck] = useState<string>('')
+  const [livePlan, setLivePlan] = useState<string>('')
   const [lastCtxUsed, setLastCtxUsed] = useState(0)
 
   // ---- Chat history (persisted locally) ----
@@ -226,6 +227,7 @@ export default function App() {
       setLivePlot(null)
       setLiveMath(null)
       setLivePlotCheck('')
+      setLivePlan('')
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -595,6 +597,7 @@ export default function App() {
       setLivePlot(null)
       setLiveMath(null)
       setLivePlotCheck('')
+      setLivePlan('')
       setSidebarOpen(false)
 
       // Start streaming TTS if enabled.
@@ -627,6 +630,7 @@ export default function App() {
       let plot: PlotFigure | undefined
       let mathResult: MathResult | undefined
       let plotCheck = ''
+      let plan = ''
       let stats: GenerationStats | undefined
       let thinkStart = 0
       let thinkEnd = 0
@@ -670,6 +674,9 @@ export default function App() {
             } else if ('plot_check' in chunk) {
               plotCheck = chunk.plot_check
               setLivePlotCheck(chunk.plot_check)
+            } else if ('plan' in chunk) {
+              plan = chunk.plan
+              setLivePlan(chunk.plan)
             } else if ('search_error' in chunk) {
               steps = [...steps, `⚠️ ${chunk.search_error}`]
               setLiveSteps(steps)
@@ -747,6 +754,7 @@ export default function App() {
           plot: plot,
           math: mathResult,
           plotCheck: plotCheck || undefined,
+          plan: plan || undefined,
           stats,
         }
         setMessages((prev) => [...prev, assistant])
@@ -758,6 +766,7 @@ export default function App() {
         setLivePlot(null)
         setLiveMath(null)
         setLivePlotCheck('')
+        setLivePlan('')
         setLiveImages([])
         abortRef.current = null
       }
@@ -919,6 +928,7 @@ export default function App() {
     setLivePlot(null)
     setLiveMath(null)
     setLivePlotCheck('')
+    setLivePlan('')
     setConversationUrl(null, 'push')
   }, [])
 
@@ -938,6 +948,7 @@ export default function App() {
     setLivePlot(null)
     setLiveMath(null)
     setLivePlotCheck('')
+    setLivePlan('')
     setSidebarOpen(false)
     setConversationUrl(id, 'push')
   }, [])
@@ -1013,6 +1024,7 @@ export default function App() {
         plot: livePlot ?? undefined,
         math: liveMath ?? undefined,
         plotCheck: livePlotCheck || undefined,
+        plan: livePlan || undefined,
       }
     : null
 

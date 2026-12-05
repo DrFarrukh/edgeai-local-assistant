@@ -22,6 +22,7 @@ export interface UIMessage {
   plot?: PlotFigure
   math?: MathResult
   plotCheck?: string
+  plan?: string
   stats?: GenerationStats
   // TTS audio (blob URL) generated on demand
   audioUrl?: string
@@ -94,6 +95,12 @@ export function MessageBubble({
 
   return (
     <div className="animate-fade-up">
+      {message.plan && (
+        <div className="mb-2 rounded-xl border border-line bg-surface2/60 px-3 py-2 text-[0.86rem] text-soft">
+          <span className="mr-1 font-semibold text-app">Plan:</span>
+          {message.plan}
+        </div>
+      )}
       {(message.thinking || (streaming && steps.length > 0)) && (
         <ThinkingPanel
           steps={steps}
