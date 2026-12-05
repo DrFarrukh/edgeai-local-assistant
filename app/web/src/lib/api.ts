@@ -184,7 +184,7 @@ export function createSpeechStream(
   })()
 
   return {
-    enqueue: async (text, done = false, voice = 'af_heart', provider: SpeechProvider = 'kokoro') => {
+    enqueue: async (text, done = false, voice = 'af_bella', provider: SpeechProvider = 'kokoro') => {
       await fetch(`${API_BASE}/speech/enqueue`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

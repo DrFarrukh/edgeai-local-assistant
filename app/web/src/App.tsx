@@ -198,13 +198,36 @@ export default function App() {
     [settings.ttsVoice],
   )
 
-  const playTtsChunk = useCallback((b64: string) => {
-    const audio = new Audio(base64ToDataUrl(b64))
+  // Sequential audio playback queue so streamed TTS chunks don't overlap.
+  const audioQueue = useRef<string[]>([])
+  const audioPlaying = useRef(false)
+
+  const playNextQueued = useCallback(() => {
+    if (audioPlaying.current) return
+    const next = audioQueue.current.shift()
+    if (!next) return
+    audioPlaying.current = true
+    const audio = new Audio(base64ToDataUrl(next))
     ttsAudioEl.current = audio
+    const finish = () => {
+      audioPlaying.current = false
+      playNextQueued()
+    }
+    audio.onended = finish
+    audio.onerror = finish
     audio.play().catch(() => {
-      /* autoplay may be blocked */
+      // Autoplay blocked or failed — drop this clip and continue.
+      finish()
     })
   }, [])
+
+  const playTtsChunk = useCallback(
+    (b64: string) => {
+      audioQueue.current.push(b64)
+      playNextQueued()
+    },
+    [playNextQueued],
+  )
 
   // ---- Build wire messages ----
   const toWireMessages = (msgs: UIMessage[]): ChatMessage[] =>
@@ -321,6 +344,10 @@ export default function App() {
       // Start streaming TTS if enabled.
       let ttsBuffer = ''
       if (settings.ttsEnabled) {
+        // Reset any pending playback from a previous reply.
+        audioQueue.current = []
+        audioPlaying.current = false
+        ttsAudioEl.current?.pause()
         const id = uid()
         ttsStream.current = createSpeechStream(id, {
           onAudio: playTtsChunk,

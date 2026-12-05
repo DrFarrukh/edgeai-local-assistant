@@ -62,7 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tavilyApiKey: '',
   chatLayout: 'wide',
   ttsEnabled: false,
-  ttsVoice: 'af_heart',
+  ttsVoice: 'af_bella',
   showAllModels: false,
   enableTavily: false,
   enableVertex: false,

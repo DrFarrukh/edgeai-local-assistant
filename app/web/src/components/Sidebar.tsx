@@ -367,9 +367,9 @@ export function Sidebar({
                   />
                 )}
               </Section>
-
-              <div className="h-px bg-surfacehover" />
-
+            </>
+          ) : (
+            <>
               <Section title="Voice">
                 <Toggle
                   label="Auto-speak replies"
@@ -379,19 +379,19 @@ export function Sidebar({
                 />
                 <Select
                   label="Voice"
-                  value={voices[settings.ttsVoice] ? settings.ttsVoice : 'af_heart'}
+                  value={voices[settings.ttsVoice] ? settings.ttsVoice : 'af_bella'}
                   options={Object.entries(voices).map(([value, label]) => ({ value, label }))}
                   onChange={(v) => update('ttsVoice', v)}
                   onTest={onTestVoice}
                   testingValue={testingVoice ?? null}
                 />
                 {onTestVoice && (
-                  <div className="text-[0.68rem] text-faint">
+                  <div className="text-[0.72rem] text-faint">
                     Open the menu and press ▶ next to any voice to hear a sample.
                   </div>
                 )}
                 {capabilities.length > 0 && (
-                  <div className="text-[0.7rem] text-faint">
+                  <div className="text-[0.72rem] text-faint">
                     Attachments: {capabilities.includes('vision') ? 'images' : ''}
                     {capabilities.includes('vision') && capabilities.includes('audio') ? ', ' : ''}
                     {capabilities.includes('audio') ? 'audio' : ''}
@@ -399,9 +399,9 @@ export function Sidebar({
                   </div>
                 )}
               </Section>
-            </>
-          ) : (
-            <>
+
+              <div className="h-px bg-surfacehover" />
+
               <Section title="Display">
                 <Toggle
                   label="Show all models"
