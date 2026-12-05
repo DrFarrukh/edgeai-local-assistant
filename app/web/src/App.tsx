@@ -250,6 +250,9 @@ export default function App() {
   }, [ttsPaused])
 
   // ---- Build wire messages ----
+  // Historical images are still sent so the backend can keep their extracted
+  // description in context. The backend caches extractions by image hash, so an
+  // image is analysed by the vision model only once (not on every turn).
   const toWireMessages = (msgs: UIMessage[]): ChatMessage[] =>
     msgs.map((m) => {
       const images: string[] = []

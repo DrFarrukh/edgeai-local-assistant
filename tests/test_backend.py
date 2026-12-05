@@ -695,3 +695,40 @@ async def test_chat_vision_handoff_for_non_vision_model(client, monkeypatch):
     assert response.status_code == 200
     assert "Receipt total: $42.00" in captured["messages"][0]["content"]
     assert captured["messages"][0]["images"] == []
+
+
+@pytest.mark.asyncio
+async def test_chat_vision_extraction_is_cached_across_turns(client, monkeypatch):
+    from app.backend import main as backend_main
+
+    backend_main._image_extraction_cache.clear()
+    describe_calls = {"n": 0}
+    captured = {}
+
+    async def fake_caps(model):
+        return ["completion"]
+
+    async def fake_describe(images, user_prompt="", vision_model="qwen3.5:4b"):
+        describe_calls["n"] += 1
+        return "Extracted: a chart titled Revenue"
+
+    async def stream(**kwargs):
+        captured["messages"] = kwargs["messages"]
+        yield {"message": {"role": "assistant", "content": "ok"}, "done": True}
+
+    monkeypatch.setattr("app.backend.main.ollama.get_capabilities", fake_caps)
+    monkeypatch.setattr("app.backend.main.ollama.describe_images", fake_describe)
+    monkeypatch.setattr("app.backend.main.ollama.chat_stream", stream)
+
+    img = "samebase64image"
+    payload = {
+        "model": "qwen35-9b-128k-iq4xs:latest",
+        "messages": [{"role": "user", "content": "what is this?", "images": [img]}],
+    }
+    await client.post("/chat", json=payload)
+    # Second turn resends the same image; the vision model must NOT run again.
+    await client.post("/chat", json=payload)
+
+    assert describe_calls["n"] == 1
+    assert "Extracted: a chart titled Revenue" in captured["messages"][0]["content"]
+    assert captured["messages"][0]["images"] == []

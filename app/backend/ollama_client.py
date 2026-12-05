@@ -1,11 +1,16 @@
 """Small asynchronous client for Ollama's native HTTP API."""
 
 import json
+import os
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 import httpx
 
 OLLAMA_URL = "http://localhost:11434"
+
+# How long Ollama keeps a chat model resident after a request. A long keep_alive
+# keeps models like the IQ4_XS variant loaded between turns instead of reloading.
+DEFAULT_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
 
 
 def _is_selectable_model(model: Dict[str, Any]) -> bool:
@@ -14,9 +19,10 @@ def _is_selectable_model(model: Dict[str, Any]) -> bool:
 
 
 class OllamaClient:
-    def __init__(self, base_url: str = OLLAMA_URL, timeout: float = 10.0):
+    def __init__(self, base_url: str = OLLAMA_URL, timeout: float = 10.0, keep_alive: str = DEFAULT_KEEP_ALIVE):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.keep_alive = keep_alive
 
     async def get_all_models(self) -> List[str]:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -106,6 +112,7 @@ class OllamaClient:
             "messages": messages,
             "stream": True,
             "think": think,
+            "keep_alive": self.keep_alive,
             "options": {
                 "temperature": temperature,
                 "num_ctx": context_window,
@@ -189,12 +196,22 @@ class OllamaClient:
     ) -> str:
         """Extract thorough OCR and visual details using a vision model, then offload it."""
         instruction = (
-            "Extract all text (exact OCR), numbers, dates, names, entities, tables, "
-            "and key visual details from the attached image(s) so another model can "
-            "research and answer the user's request accurately."
+            "You are a meticulous image analyst. Describe the image(s) exhaustively so "
+            "another text-only model can answer follow-up questions without seeing them:\n"
+            "1. What it is: the overall subject, scene, product, document, chart, diagram, "
+            "screenshot, photo, or UI — and its likely purpose.\n"
+            "2. All visible text (exact OCR): transcribe every word, number, label, caption, "
+            "button, heading, and code snippet verbatim, preserving structure.\n"
+            "3. Layout & structure: sections, tables (rows/columns and their values), lists, "
+            "menus, panels, and spatial relationships.\n"
+            "4. Important features & details: objects, people, colors, quantities, data "
+            "values, trends in charts, states, and anything notable or unusual.\n"
+            "5. If it is a document/form: all fields, filled values, dates, names, and "
+            "signatures. If a chart/table: axis labels, units, and key data points.\n"
+            "Do not speculate about unseen content. Be complete and precise."
         )
         if user_prompt.strip():
-            instruction += f"\n\nUser request: {user_prompt.strip()}"
+            instruction += f"\n\nUser request (for focus): {user_prompt.strip()}"
         payload = {
             "model": vision_model,
             "messages": [{"role": "user", "content": instruction, "images": images}],

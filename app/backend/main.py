@@ -30,6 +30,15 @@ app.add_middleware(
 )
 ollama = OllamaClient()
 _speech_queues: Dict[str, asyncio.Queue] = {}
+# Cache of vision extractions keyed by image-content hash, so an image is only
+# analysed once and follow-up questions reuse the extracted text (no model re-run).
+_image_extraction_cache: Dict[str, str] = {}
+
+
+def _image_key(image_b64: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(image_b64.encode("ascii", "ignore")).hexdigest()
 
 @app.get("/models", response_model=ModelListResponse)
 async def list_models():
@@ -344,22 +353,41 @@ async def chat(request: ChatRequest):
                     caps = ["vision"]
                 if "vision" not in caps:
                     vision_model = "qwen3.5:4b"
-                    yield json.dumps({"search_status": f"Analyzing attached image with {vision_model}..."}) + "\n"
                     for msg in loop_messages:
-                        if msg.get("images"):
+                        if not msg.get("images"):
+                            continue
+                        # Reuse cached extractions; only run the vision model for
+                        # images we haven't analysed before, so follow-up
+                        # questions keep the main model loaded.
+                        new_images: list[str] = []
+                        cached_texts: list[str] = []
+                        for img in msg["images"]:
+                            key = _image_key(img)
+                            if key in _image_extraction_cache:
+                                cached_texts.append(_image_extraction_cache[key])
+                            else:
+                                new_images.append(img)
+                        desc_parts = list(cached_texts)
+                        if new_images:
+                            yield json.dumps({"search_status": f"Analyzing attached image with {vision_model}..."}) + "\n"
                             desc = await ollama.describe_images(
-                                msg["images"],
+                                new_images,
                                 user_prompt=msg.get("content", ""),
                                 vision_model=vision_model,
                             )
                             if desc:
-                                base_text = msg.get("content", "")
-                                msg["content"] = (
-                                    f"{base_text}\n\n[Extracted image details]\n{desc}"
-                                    if base_text
-                                    else f"[Extracted image details]\n{desc}"
-                                )
-                            msg["images"] = []
+                                desc_parts.append(desc)
+                                for img in new_images:
+                                    _image_extraction_cache[_image_key(img)] = desc
+                        if desc_parts:
+                            desc_all = "\n\n".join(desc_parts)
+                            base_text = msg.get("content", "")
+                            msg["content"] = (
+                                f"{base_text}\n\n[Extracted image details]\n{desc_all}"
+                                if base_text
+                                else f"[Extracted image details]\n{desc_all}"
+                            )
+                        msg["images"] = []
                     yield json.dumps({"search_status": f"Offloaded {vision_model}, continuing with {request.model}..."}) + "\n"
 
             if request.deep_research:
