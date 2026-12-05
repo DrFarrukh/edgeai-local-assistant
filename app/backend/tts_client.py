@@ -151,10 +151,31 @@ def clean_text_for_speech(text: str) -> str:
     cleaned = re.sub(r"[ \t]+", " ", cleaned)
     cleaned = re.sub(r" *\n *", "\n", cleaned)
     cleaned = re.sub(r"\n{2,}", "\n", cleaned).strip()
+    # Spell short all-caps acronyms letter-by-letter (EEG -> E E G) so TTS does
+    # not read them as a word ("eeg"). Thin spaces keep them as separate letters.
+    cleaned = _spell_acronyms(cleaned)
     # If nothing but punctuation/symbols remain, return empty (caller skips it).
     if not re.search(r"[^\W\d_]", cleaned) and not re.search(r"\d", cleaned):
         return ""
     return cleaned
+
+
+_PRONOUNCED_ACRONYMS = {
+    "NASA", "SCUBA", "RADAR", "LASER", "NATO", "UNESCO", "OPEC", "FIFA", "UEFA",
+    "SIM", "RAM", "ROM", "BLOB", "GPU", "CPU", "URL", "HTTP", "HTTPS", "API", "SQL",
+}
+
+
+def _spell_acronyms(text: str) -> str:
+    """Insert thin spaces between the letters of short all-caps acronyms."""
+
+    def repl(m: "re.Match[str]") -> str:
+        token = m.group(0)
+        if token in _PRONOUNCED_ACRONYMS:
+            return token
+        return " ".join(token)
+
+    return re.sub(r"\b[A-Z]{2,5}\b", repl, text)
 
 
 def _pcm16_to_wav(pcm_bytes: bytes, sample_rate: int = DEFAULT_TTS_SAMPLE_RATE) -> bytes:

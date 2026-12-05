@@ -106,7 +106,28 @@ export function stripMarkdownForSpeech(md: string): string {
   // Collapse spaces but keep newlines so the speaker can split rows/sections.
   text = text.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim()
   text = stripEmoji(text)
+  text = spellAcronyms(text)
   return text
+}
+
+// Acronyms that should be spoken as a word, not spelled out letter-by-letter.
+const PRONOUNCED_ACRONYMS = new Set([
+  'NASA', 'SCUBA', 'RADAR', 'LASER', 'NATO', 'UNESCO', 'OPEC', 'FIFA', 'UEFA',
+  'SIM', 'RAM', 'ROM', 'BLOB', 'GPU', 'CPU', 'URL', 'HTTP', 'HTTPS', 'API', 'SQL',
+])
+
+/**
+ * Make TTS spell short all-caps acronyms (EEG, EMG, MRI, DNA, USA…) letter by
+ * letter instead of reading them as a word ("eeg", "usa"). Inserts thin spaces
+ * between the letters, which both Kokoro and Gemini TTS read as individual
+ * letters. Length 2–5, not in the pronounced-as-word allowlist.
+ */
+function spellAcronyms(text: string): string {
+  return text.replace(/\b[A-Z]{2,5}\b/g, (m) => {
+    if (PRONOUNCED_ACRONYMS.has(m)) return m
+    // Spell it: put a space between each letter so TTS says "E E G", not "eeg".
+    return m.split('').join(' ')
+  })
 }
 
 const SEP_RE = /^\s*\|?[\s:|-]*\|[\s:|-]*$/
