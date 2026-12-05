@@ -254,19 +254,19 @@ export function Sidebar({
 
   return (
     <>
-      {open && <div className="fixed inset-0 z-30 bg-black/40" onClick={onClose} />}
+      {open && <div className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px]" onClick={onClose} />}
 
       <aside
         className={cn(
-          'fixed right-0 top-0 z-40 flex h-screen w-[320px] max-w-[88vw] flex-col overflow-y-auto',
-          'border-l border-line bg-sidebar backdrop-blur-xl transition-transform',
-          open ? 'translate-x-0' : 'translate-x-full',
+          'fixed bottom-3 right-3 top-3 z-40 flex w-[330px] max-w-[88vw] flex-col overflow-y-auto rounded-3xl',
+          'border border-line bg-surface/95 shadow-2xl shadow-black/25 backdrop-blur-xl transition-transform',
+          open ? 'translate-x-0' : 'translate-x-[calc(100%+1rem)]',
         )}
       >
-        <div className="flex items-center justify-between px-4 pt-4 pb-3">
+        <div className="flex items-center justify-between rounded-t-3xl border-b border-line bg-gradient-to-r from-brand-purple/10 to-transparent px-4 pt-4 pb-3">
           <div className="flex items-center gap-2">
             <SettingsIcon size={16} className="text-brand-purple" />
-            <span className="text-sm font-semibold text-soft">Settings</span>
+            <span className="text-sm font-semibold text-app">Settings</span>
           </div>
           <div className="flex items-center gap-1">
             <button

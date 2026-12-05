@@ -12,14 +12,14 @@ interface Props {
 export function ReferencesDrawer({ open, onClose, sources, steps }: Props) {
   return (
     <>
-      {open && <div className="fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={onClose} />}
+      {open && <div className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px]" onClick={onClose} />}
       <aside
         className={[
-          'fixed right-0 top-0 z-40 flex h-screen w-[340px] max-w-[85vw] flex-col border-l border-line bg-sidebar backdrop-blur-xl transition-transform',
-          open ? 'translate-x-0' : 'translate-x-full',
+          'fixed bottom-3 right-3 top-3 z-40 flex w-[340px] max-w-[88vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface/95 shadow-2xl shadow-black/25 backdrop-blur-xl transition-transform',
+          open ? 'translate-x-0' : 'translate-x-[calc(100%+1rem)]',
         ].join(' ')}
       >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <div className="flex items-center justify-between rounded-t-3xl border-b border-line bg-gradient-to-r from-brand-blue/10 to-transparent px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-app">
             <Globe size={15} className="text-brand-blue" />
             References
