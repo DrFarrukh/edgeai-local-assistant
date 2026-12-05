@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Settings as SettingsIcon, Plus, Power, Loader2, ChevronDown } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Settings as SettingsIcon, Plus, Power, Loader2, ChevronDown, Check } from 'lucide-react'
 import {
   CTX_OPTIONS,
   KOKORO_VOICES,
@@ -65,15 +65,15 @@ function Toggle({
         disabled={disabled}
         onClick={() => !disabled && onChange(!checked)}
         className={cn(
-          'relative h-5 w-9 shrink-0 rounded-full transition-colors',
+          'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full p-0 transition-colors',
           checked ? 'bg-brand-blue' : 'bg-white/15',
           disabled && 'cursor-not-allowed',
         )}
       >
         <span
           className={cn(
-            'absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform',
-            checked ? 'translate-x-[1.15rem]' : 'translate-x-0.5',
+            'block h-[16px] w-[16px] rounded-full bg-white shadow-sm transition-transform duration-200',
+            checked ? 'translate-x-[19px]' : 'translate-x-[3px]',
           )}
         />
       </button>
@@ -94,30 +94,70 @@ function Select({
   onChange: (v: string) => void
   disabled?: boolean
 }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDocClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDocClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const selected = options.find((o) => o.value === value)
+
   return (
     <div className="space-y-1">
       {label && <div className="text-sm text-white/80">{label}</div>}
-      <div className="relative">
-        <select
-          value={value}
+      <div className="relative" ref={ref}>
+        <button
+          type="button"
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
+          onClick={() => !disabled && setOpen((v) => !v)}
           className={cn(
-            'w-full appearance-none rounded-lg border border-white/12 bg-white/[0.04] px-3 py-2 pr-8 text-sm text-white/90 outline-none transition-colors',
-            'focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30',
-            disabled && 'opacity-40 cursor-not-allowed',
+            'flex w-full items-center justify-between gap-2 rounded-lg border border-white/12 bg-white/[0.04] px-3 py-2 text-left text-sm text-white/90 outline-none transition-colors',
+            open && 'border-brand-blue/60 ring-1 ring-brand-blue/30',
+            disabled ? 'opacity-40 cursor-not-allowed' : 'hover:bg-white/[0.07]',
           )}
         >
-          {options.map((o) => (
-            <option key={o.value} value={o.value} className="bg-[#12151c] text-white">
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <ChevronDown
-          size={15}
-          className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40"
-        />
+          <span className="truncate">{selected?.label ?? value}</span>
+          <ChevronDown
+            size={15}
+            className={cn('shrink-0 text-white/40 transition-transform', open && 'rotate-180')}
+          />
+        </button>
+        {open && (
+          <div className="absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-white/12 bg-[#12151c] p-1 shadow-xl shadow-black/50 animate-fade-up">
+            {options.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                onClick={() => {
+                  onChange(o.value)
+                  setOpen(false)
+                }}
+                className={cn(
+                  'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors',
+                  o.value === value
+                    ? 'bg-brand-blue/20 text-white'
+                    : 'text-white/75 hover:bg-white/8 hover:text-white',
+                )}
+              >
+                <span className="truncate">{o.label}</span>
+                {o.value === value && <Check size={14} className="shrink-0 text-brand-blue" />}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )
