@@ -41,6 +41,40 @@ export function forcedCtxFor(model: string | undefined): ContextWindow | undefin
   return model ? MODEL_CTX_OVERRIDES[model] : undefined
 }
 
+/** Friendly display names for the curated local/experimental models.
+ *  Anything not listed falls back to its raw id. */
+const MODEL_LABELS: Record<string, string> = {
+  'gemma4:e4b': 'Gemma 4',
+  'qwen3.5:4b': 'Qwen 3.5 4b',
+  'qwen3.5:9b': 'Qwen 3.5 9b',
+  'qwen35-9b-128k-iq4xs:latest': 'Qwen + LFM',
+  'lfm3-vl:latest': 'LFM 3',
+  'vertexgemini:gemini-4-hydrogen': 'Hydrogen (Vertex)',
+  'vertexgemini:gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+  'aistudio:gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite (AI Studio)',
+}
+
+export function modelLabel(model: string | undefined): string {
+  if (!model) return 'Model'
+  return MODEL_LABELS[model] ?? model
+}
+
+/** Restrict the local picker to the curated five (plus any cloud entries). */
+const CURATED_LOCAL = [
+  'gemma4:e4b',
+  'qwen3.5:4b',
+  'qwen3.5:9b',
+  'qwen35-9b-128k-iq4xs:latest',
+  'lfm3-vl:latest',
+]
+
+export function curateModels(models: string[]): string[] {
+  const cloud = models.filter((m) => m.startsWith('vertexgemini:') || m.startsWith('aistudio:'))
+  const local = CURATED_LOCAL.filter((m) => models.includes(m))
+  // Keep any extra cloud models, curated local first.
+  return [...local, ...cloud]
+}
+
 export const PREFERRED_MODEL = 'qwen35-9b-128k-iq4xs:latest'
 export const FALLBACK_MODEL = 'gemma4:e4b'
 

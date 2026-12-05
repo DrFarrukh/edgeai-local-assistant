@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus, ChevronDown, Check, MapPin, Globe, Atom, Volume2 } from 'lucide-react'
 import { isAudioFile, float32ToWav, blobToBase64 } from '../lib/utils'
 import { transcribeAudio } from '../lib/api'
+import { modelLabel } from '../lib/settings'
 
 export interface PendingAttachment {
   id: string
@@ -469,7 +470,7 @@ export function Composer({
                 className="flex max-w-[160px] items-center gap-1 rounded-full px-2.5 py-1.5 text-[0.82rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors"
                 title={model}
               >
-                <span className="truncate">{model || 'Model'}</span>
+                <span className="truncate">{modelLabel(model)}</span>
                 <ChevronDown size={14} className="shrink-0" />
               </button>
               {modelOpen && (
@@ -482,11 +483,12 @@ export function Composer({
                         onSelectModel(m)
                         setModelOpen(false)
                       }}
+                      title={m}
                       className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${
                         m === model ? 'bg-brand-blue/20 text-app' : 'text-soft hover:bg-surfacehover'
                       }`}
                     >
-                      <span className="truncate">{m}</span>
+                      <span className="truncate">{modelLabel(m)}</span>
                       {m === model && <Check size={13} className="shrink-0 text-brand-blue" />}
                     </button>
                   ))}

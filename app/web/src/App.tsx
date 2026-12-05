@@ -20,6 +20,7 @@ import {
 import {
   ctxOptionsFor,
   forcedCtxFor,
+  curateModels,
   DEFAULT_SETTINGS,
   RECOMMENDED_SYSTEM_PROMPT,
   isCloudModel,
@@ -346,7 +347,7 @@ export default function App() {
 
   // Re-evaluate default model when the filtered list changes.
   const displayedModels = useMemo(
-    () => visibleModels(allModels, settings.showAllModels),
+    () => curateModels(visibleModels(allModels, settings.showAllModels)),
     [allModels, settings.showAllModels],
   )
   useEffect(() => {
