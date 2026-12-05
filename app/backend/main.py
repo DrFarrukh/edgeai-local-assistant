@@ -1074,14 +1074,9 @@ async def chat(request: ChatRequest):
                             assistant_content = round_thinking.strip()
                     elif not assistant_content.strip() and last_thinking:
                         assistant_content = last_thinking
-                    # Final answer: clean it (drop code dumps unless the user asked
-                    # for code) and stream as one chunk.
-                    final_text = assistant_content
-                    if not _user_wants_code(last_user_message):
-                        final_text = _strip_code(final_text)
-                    yield json.dumps({"message": {"role": "assistant", "content": final_text}, "done": False}) + "\n"
                     # Fallback: if the user asked for a plot and the model wrote a
-                    # matplotlib script in its answer without calling run_code, run it.
+                    # matplotlib script in its answer without calling run_code, run it
+                    # before emitting final_text so we know whether a plot actually rendered.
                     if not plot_done and re.search(r"\b(plot|graph|visuali[sz]e|shade|draw|chart)\b", (last_user_message or "").lower()):
                         for m in re.finditer(r"```(?:python|py)?\s*\n([\s\S]*?)```", assistant_content):
                             code_block = m.group(1).strip()
@@ -1101,6 +1096,18 @@ async def chat(request: ChatRequest):
                                         break
                                 except Exception as exc:
                                     logger.warning("Fallback matplotlib execution failed: %s", exc)
+                    # Final answer: clean it (drop code dumps unless the user asked
+                    # for code, and strip fake "plot is displayed" claims when no plot rendered).
+                    final_text = assistant_content
+                    if not _user_wants_code(last_user_message):
+                        final_text = _strip_code(final_text)
+                    if not plot_done:
+                        final_text = re.sub(
+                            r"(?im)^\s*\(?The\s+(?:[\w-]+\s+){0,4}(?:plot|figure|graph|chart)\b[^\n]*?\b(?:displayed|shown|rendered|visible)\b[^\n]*?(?:above|below|here)\.?\)?\s*$\n?",
+                            "",
+                            final_text,
+                        ).strip()
+                    yield json.dumps({"message": {"role": "assistant", "content": final_text}, "done": False}) + "\n"
                     if done_chunk is not None:
                         yield json.dumps(done_chunk) + "\n"
                 else:
@@ -1321,8 +1328,8 @@ async def chat(request: ChatRequest):
                                 parts.append("Output:\n" + res["output"])
                             if res.get("error"):
                                 parts.append(
-                                    "Error: " + res["error"]
-                                    + "\nYou MUST fix this error and call `run_code` again. NEVER fabricate or assume outputs from a failed run."
+                                    "EXECUTION FAILED — NO PLOT WAS GENERATED.\nError: " + res["error"]
+                                    + "\nFix the error (for matplotlib titles/labels, use plain text or raw strings r'...' instead of backslashes inside f-strings) and call `run_code` again. NEVER fabricate outputs or claim a plot was displayed."
                                 )
                             tool_text = "\n".join(parts) or "Code produced no output."
                             logger.info("run_code ok=%s err=%s out=%s", res.get("ok"), res.get("error"), (res.get("output") or "")[:200])
