@@ -62,6 +62,7 @@ export interface ImageResult {
   url: string
   alt: string
   source: string
+  credit?: string
 }
 export interface SearchErrorChunk {
   search_error: string

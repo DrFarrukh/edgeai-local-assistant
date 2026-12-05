@@ -165,7 +165,8 @@ async def test_chat_streams_chunks_and_final_statistics(client, monkeypatch):
     assert captured["temperature"] == 0.4
     assert captured["context_window"] == 14336
     assert captured["think"] == "max"
-    assert captured["system_prompt"] == "Be helpful."
+    assert captured["system_prompt"].startswith("Be helpful.")
+    assert "Operational notes" in captured["system_prompt"]
 
 
 @pytest.mark.asyncio

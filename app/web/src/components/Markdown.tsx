@@ -39,10 +39,10 @@ function InlineImage({ img }: { img: ImageResult }) {
           }}
         />
       </a>
-      {(img.alt || img.source) && (
+      {(img.alt || img.credit || img.source) && (
         <figcaption className="mt-1.5 px-1 text-[0.82rem] italic text-muted">
           {img.alt || 'Image'}
-          {img.source && (
+          {(img.credit || img.source) && (
             <>
               {' '}
               <a
@@ -51,7 +51,7 @@ function InlineImage({ img }: { img: ImageResult }) {
                 rel="noreferrer noopener"
                 className="not-italic underline decoration-dotted underline-offset-2 hover:text-soft"
               >
-                Source
+                {img.credit || 'Source'}
               </a>
             </>
           )}
