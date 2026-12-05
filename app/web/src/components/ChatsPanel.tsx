@@ -57,7 +57,7 @@ export function ChatsPanel({
           'z-40 flex w-[280px] max-w-[88vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface/95 backdrop-blur-xl transition-transform',
           'lg:static lg:h-[calc(100vh-1.25rem)] lg:mb-2 lg:mt-2 lg:ml-2 lg:shrink-0 lg:shadow-sm',
           'max-lg:fixed max-lg:bottom-3 max-lg:left-3 max-lg:top-3 max-lg:shadow-2xl max-lg:shadow-black/25',
-          open ? 'translate-x-0' : 'max-lg:-translate-x-[calc(100%+1rem)] max-lg:pointer-events-none',
+          open ? 'translate-x-0' : 'max-lg:-translate-x-[calc(100%+1rem)] max-lg:pointer-events-none lg:hidden',
         )}
       >
         {/* Brand header */}

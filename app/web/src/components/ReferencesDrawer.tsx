@@ -12,10 +12,11 @@ interface Props {
 export function ReferencesDrawer({ open, onClose, sources, steps }: Props) {
   return (
     <>
-      {open && <div className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px]" onClick={onClose} />}
+      {/* Dim only on small screens; desktop keeps the window interactive (no blur/dim lag) */}
+      {open && <div className="fixed inset-0 z-30 bg-black/20 lg:hidden" onClick={onClose} />}
       <aside
         className={[
-          'fixed bottom-3 right-3 top-3 z-40 flex w-[340px] max-w-[88vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface/95 shadow-2xl shadow-black/25 backdrop-blur-xl transition-transform',
+          'fixed bottom-3 right-3 top-3 z-40 flex w-[340px] max-w-[88vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl shadow-black/25 transition-transform',
           open ? 'translate-x-0' : 'translate-x-[calc(100%+1rem)]',
         ].join(' ')}
       >

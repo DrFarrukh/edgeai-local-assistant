@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import logging
 from typing import Dict
 
 from fastapi import FastAPI, HTTPException
@@ -21,6 +22,8 @@ from .schemas import (
     SpeechEnqueueRequest,
     TranscribeRequest,
 )
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Ollama Chat Backend")
 app.add_middleware(
@@ -466,6 +469,7 @@ async def chat(request: ChatRequest):
                 max_rounds = 1
 
             fetched_urls: set[str] = set()
+            seen_image_urls: set[str] = set()
             for round_idx in range(max_rounds):
                 pending_tool_calls = []
                 assistant_content = ""
@@ -530,6 +534,17 @@ async def chat(request: ChatRequest):
                                 f"[{i}] {r['title']}\nURL: {r['url']}\n{r['snippet']}"
                                 for i, r in enumerate(results, start=1)
                             ) or "No web results found."
+                            # Web search always pulls illustrative images for the query
+                            # (independent of whether the model calls image_search).
+                            try:
+                                found = await search_images(query, max_results=3)
+                                fresh = [im for im in found if im.get("url") and im["url"] not in seen_image_urls]
+                                if fresh:
+                                    for im in fresh:
+                                        seen_image_urls.add(im["url"])
+                                    yield json.dumps({"search_images": fresh}) + "\n"
+                            except Exception as exc:  # pragma: no cover - network dependent
+                                logger.warning("Image search during web_search failed: %s", exc)
                             if request.deep_research and results:
                                 excerpts, fetched_urls, images = await _autofetch_top_results(
                                     results,

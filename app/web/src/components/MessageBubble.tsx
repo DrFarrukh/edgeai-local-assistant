@@ -1,4 +1,4 @@
-import { Volume2, Loader2, AudioLines } from 'lucide-react'
+import { Volume2, Loader2, AudioLines, Globe } from 'lucide-react'
 import { Markdown } from './Markdown'
 import { ThinkingPanel } from './ThinkingPanel'
 import { base64ToDataUrl, formatStats } from '../lib/utils'
@@ -32,6 +32,7 @@ interface MessageBubbleProps {
   voices?: { value: string; label: string }[]
   currentVoice?: string
   onRespeak?: (messageId: string, text: string, voice: string) => void
+  onShowSources?: () => void
 }
 
 export function MessageBubble({
@@ -43,6 +44,7 @@ export function MessageBubble({
   voices,
   currentVoice,
   onRespeak,
+  onShowSources,
 }: MessageBubbleProps) {
   const isUser = message.role === 'user'
 
@@ -150,6 +152,20 @@ export function MessageBubble({
                 <Volume2 size={13} />
               )}
               Listen
+            </button>
+          )}
+          {onShowSources && message.sources && message.sources.length > 0 && (
+            <button
+              type="button"
+              onClick={onShowSources}
+              className="flex items-center gap-1.5 rounded-full px-2 py-1 text-[0.86rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors"
+              title="Show sources for this reply"
+            >
+              <Globe size={13} />
+              Sources
+              <span className="rounded-full bg-surface2 px-1.5 text-[0.72rem] text-faint">
+                {message.sources.length}
+              </span>
             </button>
           )}
           {message.audioError && (

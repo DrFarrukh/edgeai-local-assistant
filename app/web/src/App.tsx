@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Menu, Sparkles, WifiOff, Sun, Moon, Pause, Play, Square, Globe, Settings as SettingsIcon } from 'lucide-react'
+import { Menu, Sparkles, WifiOff, Sun, Moon, Pause, Play, Square, Settings as SettingsIcon } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { ChatsPanel } from './components/ChatsPanel'
 import { ReferencesDrawer } from './components/ReferencesDrawer'
@@ -18,6 +18,7 @@ import {
   unloadAllModels,
 } from './lib/api'
 import {
+  CTX_OPTIONS,
   DEFAULT_SETTINGS,
   isCloudModel,
   pickDefaultModel,
@@ -117,8 +118,8 @@ export default function App() {
   const [location, setLocation] = useState<string>('')
   const [locating, setLocating] = useState(false)
   const [allModels, setAllModels] = useState<string[]>([])
-  const [modelsLoading, setModelsLoading] = useState(true)
-  const [modelsError, setModelsError] = useState<string | null>(null)
+  const [, setModelsLoading] = useState(true)
+  const [, setModelsError] = useState<string | null>(null)
   const [capabilities, setCapabilities] = useState<string[]>([])
   const [thinkLevels, setThinkLevels] = useState<string[]>([])
   const [thinkingSupported, setThinkingSupported] = useState(true)
@@ -131,6 +132,7 @@ export default function App() {
   const [liveSteps, setLiveSteps] = useState<string[]>([])
   const [liveThinking, setLiveThinking] = useState('')
   const [liveContent, setLiveContent] = useState('')
+  const [liveImages, setLiveImages] = useState<ImageResult[]>([])
   const [lastCtxUsed, setLastCtxUsed] = useState(0)
 
   // ---- Chat history (persisted locally) ----
@@ -490,6 +492,7 @@ export default function App() {
       setLiveSteps([])
       setLiveThinking('')
       setLiveContent('')
+      setLiveImages([])
       setSidebarOpen(false)
 
       // Start streaming TTS if enabled.
@@ -545,6 +548,7 @@ export default function App() {
                   images.push(img)
                 }
               }
+              setLiveImages([...images])
             } else if ('search_error' in chunk) {
               steps = [...steps, `⚠️ ${chunk.search_error}`]
               setLiveSteps(steps)
@@ -625,6 +629,7 @@ export default function App() {
         setLiveSteps([])
         setLiveThinking('')
         setLiveContent('')
+        setLiveImages([])
         abortRef.current = null
       }
     },
@@ -682,51 +687,32 @@ export default function App() {
       setMessages((prev) =>
         prev.map((m) => (m.id === messageId ? { ...m, speaking: true, audioError: undefined } : m)),
       )
-      const player = ttsPlayerRef.current
-      player?.stop()
+      // Stop any auto-speak (streaming voice mode) so Listen never piggybacks
+      // on the streaming player — Listen is a one-shot, isolated playback.
+      ttsPlayerRef.current?.stop()
+      if (listenAudioRef.current) {
+        listenAudioRef.current.pause()
+        listenAudioRef.current = null
+      }
       setTtsPaused(false)
       try {
-        const spoken = stripMarkdownForSpeech(text)
-        const { ready } = popCompleteSentences(spoken + '\n')
-        const sentences = (ready.length ? ready : spoken ? [spoken] : []).filter((s) => /[\p{L}]/u.test(s))
-        if (!sentences.length) throw new Error('Nothing to speak')
-
-        // Kick off blob generation for the replay bar (non-blocking).
-        synthesizeBlob(settings.ttsVoice, text)
-          .then((url) =>
-            setMessages((prev) =>
-              prev.map((m) => (m.id === messageId ? { ...m, audioUrl: url, speaking: false } : m)),
-            ),
-          )
-          .catch(() => {})
-
-        // Stream sentences through the gapless player with gaps + linked control.
-        const provider = voiceToProvider(settings.ttsVoice)
-        const model = provider === 'ollama' ? 'lfm3-omni:latest' : 'gemini-2.5-flash-preview-tts'
-        const voice = settings.ttsVoice
-        setSpeaking({ source: 'listen' })
-        void (async () => {
-          for (const sentence of sentences) {
-            try {
-              const res = await fetch(`${API_BASE}/speech`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ provider, voice, model, input: sentence.slice(0, 4096) }),
-              })
-              if (!res.ok) continue
-              const blob = await res.blob()
-              const b64 = await blob.arrayBuffer().then((buf) => {
-                let bin = ''
-                const bytes = new Uint8Array(buf)
-                for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
-                return btoa(bin)
-              })
-              await player?.enqueue(b64, 0.45)
-            } catch {
-              /* skip failed sentence */
-            }
+        // Synthesize the whole reply to a single blob and play it in its own
+        // <audio> element (does not enter streaming/voice mode).
+        const url = await synthesizeBlob(settings.ttsVoice, text)
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, audioUrl: url, speaking: false } : m)),
+        )
+        const audio = new Audio(url)
+        listenAudioRef.current = audio
+        listenMsgRef.current = messageId
+        audio.onended = () => {
+          if (listenAudioRef.current === audio) {
+            listenAudioRef.current = null
+            listenMsgRef.current = null
+            setSpeaking(null)
           }
-        })()
+        }
+        await audio.play()
       } catch {
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? { ...m, speaking: false, audioError: true } : m)),
@@ -783,6 +769,7 @@ export default function App() {
     setLiveContent('')
     setLiveThinking('')
     setLiveSteps([])
+    setLiveImages([])
   }, [])
 
   const openConversation = useCallback((id: string) => {
@@ -796,6 +783,7 @@ export default function App() {
     setLiveContent('')
     setLiveThinking('')
     setLiveSteps([])
+    setLiveImages([])
     setSidebarOpen(false)
   }, [])
 
@@ -865,6 +853,7 @@ export default function App() {
         content: liveContent,
         thinking: liveThinking,
         steps: liveSteps,
+        images: liveImages.length ? liveImages : undefined,
       }
     : null
 
@@ -906,13 +895,8 @@ export default function App() {
       <Sidebar
         settings={settings}
         update={update}
-        models={displayedModels}
-        modelsLoading={modelsLoading}
-        modelsError={modelsError}
-        thinkLevels={thinkLevels}
         thinkingSupported={thinkingSupported}
         capabilities={capabilities}
-        lastCtxUsed={lastCtxUsed}
         onNewChat={onNewChat}
         onTestVoice={handleTestVoice}
         testingVoice={testingVoice}
@@ -931,7 +915,7 @@ export default function App() {
               {!chatsOpen && (
                 <button
                   onClick={() => setChatsOpenPersist(true)}
-                  className="flex items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3 py-1.5 text-[0.88rem] font-medium text-soft shadow-sm backdrop-blur hover:bg-surfacehover transition-colors"
+                  className="flex items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3 py-1.5 text-[0.88rem] font-medium text-soft shadow-sm hover:bg-surfacehover transition-colors"
                   title="Show chats"
                 >
                   <Menu size={16} />
@@ -951,19 +935,6 @@ export default function App() {
                 title="Settings"
               >
                 <SettingsIcon size={17} />
-              </button>
-              <button
-                onClick={() => setRefsOpen((v) => !v)}
-                className={[
-                  'flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[0.85rem] font-medium shadow-sm backdrop-blur transition-colors',
-                  refsOpen
-                    ? 'border-brand-blue/40 bg-brand-blue/15 text-brand-blue'
-                    : 'border-line bg-surface/90 text-muted hover:bg-surfacehover hover:text-app',
-                ].join(' ')}
-                title="Show references / sources"
-              >
-                <Globe size={15} />
-                <span className="hidden sm:inline">Sources</span>
               </button>
               <button
                 onClick={toggleTheme}
@@ -1022,6 +993,7 @@ export default function App() {
                     voices={voiceOptions}
                     currentVoice={settings.ttsVoice}
                     onRespeak={handleRespeak}
+                    onShowSources={() => setRefsOpen(true)}
                   />
                 ))}
                 {liveMessage && (
@@ -1056,6 +1028,10 @@ export default function App() {
             onToggleThinking={(v) => update('thinkingEnabled', v)}
             autoSpeak={settings.ttsEnabled}
             onToggleAutoSpeak={(v) => update('ttsEnabled', v)}
+            contextWindow={settings.contextWindow}
+            ctxOptions={CTX_OPTIONS}
+            ctxUsed={lastCtxUsed}
+            onSelectContext={(t) => update('contextWindow', t as Settings['contextWindow'])}
           />
         </div>
       </div>

@@ -29,6 +29,11 @@ interface ComposerProps {
   onToggleThinking?: (v: boolean) => void
   autoSpeak?: boolean
   onToggleAutoSpeak?: (v: boolean) => void
+  // Context window (compact selector, left of the model name)
+  contextWindow?: number
+  ctxOptions?: number[]
+  ctxUsed?: number
+  onSelectContext?: (tokens: number) => void
 }
 
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/webm'
@@ -51,6 +56,10 @@ export function Composer({
   onToggleThinking,
   autoSpeak,
   onToggleAutoSpeak,
+  contextWindow,
+  ctxOptions = [],
+  ctxUsed = 0,
+  onSelectContext,
 }: ComposerProps) {
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
@@ -60,6 +69,8 @@ export function Composer({
   const [liveCaption, setLiveCaption] = useState('')
   const [modelOpen, setModelOpen] = useState(false)
   const modelRef = useRef<HTMLDivElement>(null)
+  const [ctxOpen, setCtxOpen] = useState(false)
+  const ctxRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const audioInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -255,6 +266,15 @@ export function Composer({
     return () => document.removeEventListener('mousedown', onDoc)
   }, [modelOpen])
 
+  useEffect(() => {
+    if (!ctxOpen) return
+    const onDoc = (e: MouseEvent) => {
+      if (ctxRef.current && !ctxRef.current.contains(e.target as Node)) setCtxOpen(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
+  }, [ctxOpen])
+
   const submit = () => {
     const trimmed = text.trim()
     if (!trimmed && attachments.length === 0) return
@@ -406,6 +426,53 @@ export function Composer({
           )}
 
           <div className="flex-1" />
+
+          {/* Compact context-window selector (left of the model name) */}
+          {!recording && onSelectContext && ctxOptions.length > 0 && (
+            <div className="relative shrink-0" ref={ctxRef}>
+              <button
+                type="button"
+                onClick={() => setCtxOpen((v) => !v)}
+                className="flex items-center gap-1 rounded-full px-2 py-1.5 text-[0.82rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors"
+                title={
+                  contextWindow
+                    ? `Context window · used ${ctxUsed.toLocaleString()} / ${contextWindow.toLocaleString()} tokens`
+                    : 'Context window'
+                }
+              >
+                <span>{contextWindow ? `${Math.round(contextWindow / 1024)}K` : 'Ctx'}</span>
+                <ChevronDown size={13} className="shrink-0" />
+              </button>
+              {ctxOpen && (
+                <div className="absolute bottom-full right-0 z-50 mb-1 max-h-64 w-44 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-xl shadow-black/40 animate-fade-up">
+                  <div className="px-2.5 pb-1 pt-1.5 text-[0.7rem] font-semibold uppercase tracking-wider text-faint">
+                    Context window
+                  </div>
+                  {ctxOptions.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        onSelectContext(t)
+                        setCtxOpen(false)
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${
+                        t === contextWindow ? 'bg-brand-blue/20 text-app' : 'text-soft hover:bg-surfacehover'
+                      }`}
+                    >
+                      <span>{t / 1024}K tokens</span>
+                      {t === contextWindow && <Check size={13} className="shrink-0 text-brand-blue" />}
+                    </button>
+                  ))}
+                  {contextWindow ? (
+                    <div className="mt-1 border-t border-line px-2.5 pb-1 pt-1.5 text-[0.72rem] text-faint">
+                      Used {ctxUsed.toLocaleString()} / {contextWindow.toLocaleString()}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Compact model picker */}
           {!recording && models && models.length > 0 && onSelectModel && (

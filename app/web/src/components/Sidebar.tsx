@@ -10,26 +10,17 @@ import {
   X,
 } from 'lucide-react'
 import {
-  CTX_OPTIONS,
   KOKORO_VOICES,
-  SEARCH_PROVIDER_LABELS,
   VERTEX_VOICES,
-  isCloudModel,
 } from '../lib/settings'
 import type { Settings } from '../lib/settings'
-import type { SearchProvider } from '../lib/types'
 import { cn } from '../lib/utils'
 
 interface SidebarProps {
   settings: Settings
   update: <K extends keyof Settings>(key: K, value: Settings[K]) => void
-  models: string[]
-  modelsLoading: boolean
-  modelsError: string | null
-  thinkLevels: string[]
   thinkingSupported: boolean
   capabilities: string[]
-  lastCtxUsed: number
   onNewChat: () => void
   onUnloadAll: () => Promise<void>
   onTestVoice?: (voice: string) => void
@@ -205,13 +196,8 @@ function Select({
 export function Sidebar({
   settings,
   update,
-  models,
-  modelsLoading,
-  modelsError,
-  thinkLevels,
   thinkingSupported,
   capabilities,
-  lastCtxUsed,
   onNewChat,
   onUnloadAll,
   onTestVoice,
@@ -219,7 +205,6 @@ export function Sidebar({
   open,
   onClose,
 }: SidebarProps) {
-  const [tab, setTab] = useState<'general' | 'advanced'>('general')
   const [unloadBusy, setUnloadBusy] = useState(false)
   const [unloadMsg, setUnloadMsg] = useState<string | null>(null)
 
@@ -227,16 +212,8 @@ export function Sidebar({
     if (!thinkingSupported && settings.thinkingEnabled) update('thinkingEnabled', false)
   }, [thinkingSupported]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const providerOptions: { value: SearchProvider; label: string }[] = [
-    { value: 'ddg', label: SEARCH_PROVIDER_LABELS.ddg },
-  ]
-  if (settings.enableTavily) providerOptions.push({ value: 'tavily', label: SEARCH_PROVIDER_LABELS.tavily })
-  if (settings.enableVertex) providerOptions.push({ value: 'vertex', label: SEARCH_PROVIDER_LABELS.vertex })
-
   const voices: Record<string, string> = { ...KOKORO_VOICES }
   if (settings.enableVertex) Object.assign(voices, VERTEX_VOICES)
-
-  const ctxPct = settings.contextWindow ? (lastCtxUsed / settings.contextWindow) * 100 : 0
 
   const handleUnloadAll = async () => {
     setUnloadBusy(true)
@@ -286,115 +263,8 @@ export function Sidebar({
           </div>
         </div>
 
-        <div className="flex gap-1 px-3 pb-3">
-          {(['general', 'advanced'] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={cn(
-                'flex-1 rounded-lg py-1.5 text-xs font-medium capitalize transition-colors',
-                tab === t
-                  ? 'bg-brand-blue/15 text-brand-blue font-semibold ring-1 ring-brand-blue/30'
-                  : 'text-muted hover:text-soft hover:bg-surfacehover',
-              )}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-
         <div className="space-y-5 px-4 pb-8">
-          {tab === 'general' ? (
-            <>
-              <Section title="Model">
-                {modelsLoading ? (
-                  <div className="flex items-center gap-2 text-sm text-muted">
-                    <Loader2 size={14} className="animate-spin" /> Loading models…
-                  </div>
-                ) : modelsError ? (
-                  <div className="rounded-lg bg-red-500/10 border border-red-500/25 px-3 py-2 text-xs text-red-300">
-                    {modelsError}
-                  </div>
-                ) : models.length === 0 ? (
-                  <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-3 py-2 text-xs text-amber-300">
-                    No models found. Pull one with <code>ollama pull &lt;model&gt;</code>.
-                  </div>
-                ) : (
-                  <Select
-                    value={settings.model}
-                    options={models.map((m) => ({ value: m, label: m }))}
-                    onChange={(v) => update('model', v)}
-                  />
-                )}
-                {isCloudModel(settings.model) && (
-                  <div className="text-[0.82rem] text-faint">Cloud model · no local capabilities</div>
-                )}
-
-                <Toggle
-                  label="Thinking"
-                  checked={settings.thinkingEnabled}
-                  onChange={(v) => update('thinkingEnabled', v)}
-                  disabled={!thinkingSupported}
-                  help="Let the model show its reasoning (thinking) step by step."
-                />
-                {!thinkingSupported && (
-                  <div className="text-[0.82rem] text-faint">Thinking is not supported by this model.</div>
-                )}
-                {settings.thinkingEnabled && thinkLevels.length > 0 && (
-                  <Select
-                    label="Thinking level"
-                    value={settings.thinkLevel}
-                    options={thinkLevels.map((v) => ({ value: v, label: v }))}
-                    onChange={(v) => update('thinkLevel', v)}
-                  />
-                )}
-
-                <Select
-                  label="Context window"
-                  value={String(settings.contextWindow)}
-                  options={CTX_OPTIONS.map((t) => ({ value: String(t), label: `${t / 1024}K tokens` }))}
-                  onChange={(v) => update('contextWindow', Number(v) as Settings['contextWindow'])}
-                />
-                <div className="text-[0.84rem] text-muted">
-                  Used: <span className="text-soft">{lastCtxUsed.toLocaleString()} / {settings.contextWindow.toLocaleString()}</span>{' '}
-                  tokens ({ctxPct.toFixed(1)}%)
-                </div>
-              </Section>
-
-              <div className="h-px bg-surfacehover" />
-
-              <Section title="Search">
-                <Toggle
-                  label="Web search"
-                  checked={settings.webSearch}
-                  onChange={(v) => update('webSearch', v)}
-                  help="Search the web for this question and provide results to the model."
-                />
-                <Toggle
-                  label="Deep research"
-                  checked={settings.deepResearch}
-                  onChange={(v) => update('deepResearch', v)}
-                  help="Multi-step research: searches, opens webpages, and searches inside pages."
-                />
-                <Toggle
-                  label="Auto-speak replies"
-                  checked={settings.ttsEnabled}
-                  onChange={(v) => update('ttsEnabled', v)}
-                  help="Automatically read new assistant replies aloud using the selected voice."
-                />
-                {providerOptions.length > 1 && (
-                  <Select
-                    label="Search provider"
-                    value={settings.searchProvider}
-                    options={providerOptions}
-                    disabled={!settings.webSearch}
-                    onChange={(v) => update('searchProvider', v as SearchProvider)}
-                  />
-                )}
-              </Section>
-            </>
-          ) : (
-            <>
+          <>
               <Section title="Voice">
                 <Select
                   label="Voice"
@@ -517,7 +387,6 @@ export function Sidebar({
               </button>
               {unloadMsg && <div className="text-[0.84rem] text-muted">{unloadMsg}</div>}
             </>
-          )}
         </div>
       </aside>
     </>
