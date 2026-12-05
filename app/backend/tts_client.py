@@ -127,7 +127,12 @@ def clean_text_for_speech(text: str) -> str:
     cleaned = re.sub(r"\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]", "", cleaned)  # citations [1] / [1, 2] / [1-3]
     cleaned = re.sub(r"【[^】]*】", "", cleaned)  # fullwidth citations 【1】
     cleaned = re.sub(r"\[\s*\d[\d,\s\u2013-]*\]", "", cleaned)  # any leftover numeric bracket
-    cleaned = re.sub(r"^\s{0,3}#{1,6}\s+", "", cleaned, flags=re.MULTILINE)  # headings
+    # Headings become their own sentence so the speaker pauses before the body.
+    cleaned = re.sub(
+        r"(?m)^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$",
+        lambda m: re.sub(r"[`*_]", "", m.group(1)).rstrip(" .!?:;,") + ".",
+        cleaned,
+    )
     cleaned = re.sub(r"[`*_~#>]+", "", cleaned)  # markdown markers
     cleaned = cleaned.replace("\u258c", "")  # streaming cursor ▌
     # Drop any leftover control/symbol noise that would be read aloud.

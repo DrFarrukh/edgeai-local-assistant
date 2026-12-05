@@ -236,14 +236,15 @@
   color: #7fb4ff;
 }
 .md-body code {
-  background: rgba(155, 114, 203, 0.16);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
   padding: 0.1rem 0.35rem;
   border-radius: 5px;
   font-size: 0.88em;
 }
 .md-body pre {
-  background: #0d1117;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 0.85rem 1rem;
   overflow-x: auto;
@@ -251,20 +252,65 @@
 }
 .md-body pre code {
   background: none;
+  color: var(--fg);
   padding: 0;
 }
+/* Keep highlighted tokens readable on the theme-aware code background. */
+.md-body pre code.hljs,
+.md-body .hljs {
+  background: transparent !important;
+  color: var(--fg) !important;
+}
+:root:not(.light) .md-body .hljs-keyword,
+:root:not(.light) .md-body .hljs-built_in { color: #c792ea !important; }
+:root:not(.light) .md-body .hljs-string { color: #a5e075 !important; }
+:root:not(.light) .md-body .hljs-number { color: #f78c6c !important; }
+:root:not(.light) .md-body .hljs-comment { color: #7a8599 !important; font-style: italic; }
+:root:not(.light) .md-body .hljs-title,
+:root:not(.light) .md-body .hljs-function { color: #82aaff !important; }
+:root.light .md-body .hljs-keyword,
+:root.light .md-body .hljs-built_in { color: #a626a4 !important; }
+:root.light .md-body .hljs-string { color: #50a14f !important; }
+:root.light .md-body .hljs-number { color: #986801 !important; }
+:root.light .md-body .hljs-comment { color: #a0a1a7 !important; font-style: italic; }
+:root.light .md-body .hljs-title,
+:root.light .md-body .hljs-function { color: #4078f2 !important; }
 .md-body table {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.6rem 0;
-  font-size: 0.9em;
+  margin: 0.8rem 0;
+  font-size: 0.92em;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.md-body thead {
+  border-bottom: 1px solid var(--line-strong);
 }
 .md-body th,
 .md-body td {
-  border: 1px solid var(--line-strong);
-  padding: 0.4rem 0.6rem;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 0.6rem 0.85rem;
   text-align: left;
+  vertical-align: top;
+}
+.md-body tbody tr:last-child td {
+  border-bottom: none;
+}
+.md-body tbody tr:nth-child(even) {
+  background: var(--surface-2);
 }
 .md-body th {
-  background: var(--surface-2);
+  font-weight: 600;
+  color: var(--fg-soft);
+  background: transparent;
+  white-space: nowrap;
+}
+.md-body td:first-child,
+.md-body th:first-child {
+  font-weight: 500;
+  color: var(--fg-soft);
+}
+.md-body td {
+  color: var(--fg);
 }

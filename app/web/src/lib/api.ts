@@ -67,6 +67,43 @@ export async function unloadAllModels(): Promise<string[]> {
   return data.models ?? []
 }
 
+/**
+ * Ask the model for a short conversation title from a snippet of the chat.
+ * Returns a trimmed single-line title or '' on failure.
+ */
+export async function summarizeTitle(model: string, transcript: string): Promise<string> {
+  const req = {
+    model,
+    messages: [
+      {
+        role: 'user' as const,
+        content:
+          'Summarize this chat in a concise title of at most 6 words. ' +
+          'Reply with ONLY the title, no quotes or punctuation at the end.\n\n' +
+          transcript.slice(0, 2000),
+        images: [],
+      },
+    ],
+    temperature: 0.2,
+    context_window: 4096 as const,
+    think: false,
+    web_search: false,
+    deep_research: false,
+    search_provider: 'ddg' as const,
+    tavily_api_key: null,
+    system_prompt: 'You generate short, descriptive chat titles.',
+  }
+  try {
+    let text = ''
+    await streamChat(req, (chunk) => {
+      if ('message' in chunk && chunk.message.content) text += chunk.message.content
+    })
+    return text.replace(/["'`\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+  } catch {
+    return ''
+  }
+}
+
 export async function transcribeAudio(audioB64: string): Promise<string> {
   const data = await json<{ text: string }>(
     await fetch(`${API_BASE}/transcribe`, {

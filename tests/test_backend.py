@@ -469,7 +469,8 @@ async def test_speech_strips_emojis_and_markdown(client, monkeypatch):
         },
     )
     assert response.status_code == 200
-    assert captured["text"] == "Hello! How can I help you?"
+    # Heading is now its own sentence (trailing period) so TTS pauses after it.
+    assert captured["text"] == "Hello! How can I help you."
 
 
 def test_clean_text_turns_table_into_natural_sentence():

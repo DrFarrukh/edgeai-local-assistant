@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Menu, Sparkles, WifiOff, Sun, Moon, Pause, Play, Square } from 'lucide-react'
+import { Menu, Sparkles, WifiOff, Sun, Moon, Pause, Play, Square, Globe, Settings as SettingsIcon } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
+import { ChatsPanel } from './components/ChatsPanel'
+import { ReferencesDrawer } from './components/ReferencesDrawer'
 import { Composer, type PendingAttachment } from './components/Composer'
 import { MessageBubble, type UIMessage } from './components/MessageBubble'
 import {
@@ -12,6 +14,7 @@ import {
   fetchThinkingOptions,
   streamChat,
   transcribeAudio,
+  summarizeTitle,
   unloadAllModels,
 } from './lib/api'
 import {
@@ -35,8 +38,17 @@ import {
   stripMarkdownForSpeech,
   uid,
   voiceToProvider,
+  blobToBase64,
 } from './lib/utils'
 import { TtsPlayer } from './lib/ttsPlayer'
+import {
+  loadConversations,
+  loadCurrentId,
+  saveConversations,
+  saveCurrentId,
+  titleFromMessages,
+  type Conversation,
+} from './lib/history'
 
 function SettingsStore() {
   const [settings, setSettings] = useState<Settings>(() => {
@@ -62,6 +74,12 @@ function SettingsStore() {
   return { settings, update }
 }
 
+/** Restore stored messages, dropping ephemeral audio state (blob/data URLs and
+ *  speaking flags) that can't be trusted after a reload. */
+function hydrateMessages(messages: UIMessage[]): UIMessage[] {
+  return messages.map((m) => ({ ...m, audioUrl: undefined, speaking: false, audioError: undefined }))
+}
+
 export default function App() {
   const { settings, update } = SettingsStore()
 
@@ -79,6 +97,10 @@ export default function App() {
   const toggleTheme = useCallback(() => setTheme((t) => (t === 'dark' ? 'light' : 'dark')), [])
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [chatsOpen, setChatsOpen] = useState(false)
+  const [refsOpen, setRefsOpen] = useState(false)
+  const [location, setLocation] = useState<string>('')
+  const [locating, setLocating] = useState(false)
   const [allModels, setAllModels] = useState<string[]>([])
   const [modelsLoading, setModelsLoading] = useState(true)
   const [modelsError, setModelsError] = useState<string | null>(null)
@@ -88,11 +110,99 @@ export default function App() {
   const [backendDown, setBackendDown] = useState(false)
 
   const [messages, setMessages] = useState<UIMessage[]>([])
+  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [currentId, setCurrentId] = useState<string | null>(null)
   const [streaming, setStreaming] = useState(false)
   const [liveSteps, setLiveSteps] = useState<string[]>([])
   const [liveThinking, setLiveThinking] = useState('')
   const [liveContent, setLiveContent] = useState('')
   const [lastCtxUsed, setLastCtxUsed] = useState(0)
+
+  // ---- Chat history (persisted locally) ----
+  useEffect(() => {
+    const convos = loadConversations()
+    setConversations(convos)
+    const savedId = loadCurrentId()
+    const active = convos.find((c) => c.id === savedId) ?? convos[0]
+    if (active) {
+      setCurrentId(active.id)
+      setMessages(hydrateMessages(active.messages))
+    } else {
+      const id = uid()
+      setCurrentId(id)
+      setMessages([])
+    }
+  }, [])
+
+  // Persist the active conversation whenever messages change.
+  useEffect(() => {
+    if (!currentId) return
+    setConversations((prev) => {
+      const idx = prev.findIndex((c) => c.id === currentId)
+      const existing = idx >= 0 ? prev[idx] : undefined
+      // Keep a user-renamed or previously-summarized title; only seed a
+      // provisional title from the first message so the list isn't empty.
+      const provisional = titleFromMessages(messages) || 'New chat'
+      const title = existing && existing.title && existing.title !== 'New chat' ? existing.title : provisional
+      const entry: Conversation = {
+        id: currentId,
+        title,
+        messages,
+        updatedAt: Date.now(),
+        manualTitle: existing?.manualTitle,
+      }
+      let next: Conversation[]
+      if (idx >= 0) {
+        next = [...prev]
+        next[idx] = entry
+      } else {
+        if (messages.length === 0) return prev // don't store empty chats
+        next = [entry, ...prev]
+      }
+      saveConversations(next)
+      return next
+    })
+    saveCurrentId(currentId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, currentId])
+
+  // Auto-title: once a conversation reaches up to 5 messages, summarize it.
+  const summarizedRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    if (!currentId || !settings.model) return
+    const count = messages.length
+    if (count < 2 || count > 5) return
+    if (summarizedRef.current.has(currentId)) return
+    // Only summarize when the model just finished (last message is assistant).
+    if (messages[messages.length - 1]?.role !== 'assistant') return
+    const convo = conversations.find((c) => c.id === currentId)
+    if (convo?.manualTitle) return
+    summarizedRef.current.add(currentId)
+    const transcript = messages
+      .slice(0, 5)
+      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+      .join('\n')
+    summarizeTitle(settings.model, transcript).then((title) => {
+      if (!title) return
+      setConversations((prev) => {
+        const next = prev.map((c) =>
+          c.id === currentId && !c.manualTitle ? { ...c, title } : c,
+        )
+        saveConversations(next)
+        return next
+      })
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, currentId, settings.model])
+
+  const renameConversation = useCallback((id: string, title: string) => {
+    const clean = title.trim().slice(0, 80) || 'New chat'
+    setConversations((prev) => {
+      const next = prev.map((c) => (c.id === id ? { ...c, title: clean, manualTitle: true } : c))
+      saveConversations(next)
+      return next
+    })
+  }, [])
 
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -355,7 +465,10 @@ export default function App() {
         deep_research: settings.deepResearch,
         search_provider: provider,
         tavily_api_key: settings.tavilyApiKey || null,
-        system_prompt: settings.systemPrompt || null,
+        system_prompt:
+          (settings.systemPrompt || '') +
+          (location ? `\n\nUser location: ${location}. Use it for weather/local queries when relevant.` : '') ||
+          null,
       }
 
       setStreaming(true)
@@ -391,6 +504,8 @@ export default function App() {
       let sources: Source[] = []
       let images: ImageResult[] = []
       let stats: GenerationStats | undefined
+      let thinkStart = 0
+      let thinkEnd = 0
 
       try {
         await streamChat(
@@ -424,10 +539,13 @@ export default function App() {
             } else if ('message' in chunk) {
               const msg = chunk.message
               if (msg.thinking) {
+                if (!thinkStart) thinkStart = performance.now()
                 thinkingAcc += msg.thinking
                 setLiveThinking(thinkingAcc)
               }
               if (msg.content) {
+                if (!thinkStart) thinkStart = performance.now()
+                if (thinkingAcc && !thinkEnd) thinkEnd = performance.now()
                 accumulator += msg.content
                 setLiveContent(accumulator)
               }
@@ -474,11 +592,14 @@ export default function App() {
             await stream.enqueue('', true, settings.ttsVoice, voiceToProvider(settings.ttsVoice))
           })()
         }
+        const thinkSeconds =
+          thinkStart && thinkEnd ? Math.max(1, Math.round((thinkEnd - thinkStart) / 1000)) : undefined
         const assistant: UIMessage = {
           id: uid(),
           role: 'assistant',
           content: accumulator,
           thinking: thinkingAcc || undefined,
+          thinkingSeconds: thinkSeconds,
           steps: steps.length ? steps : undefined,
           sources: sources.length ? sources : undefined,
           images: images.length ? images : undefined,
@@ -509,6 +630,7 @@ export default function App() {
       messages,
       thinkLevels,
       playTtsChunk,
+      location,
     ],
   )
 
@@ -516,7 +638,8 @@ export default function App() {
     abortRef.current?.abort()
   }, [])
 
-  // One-shot speech synthesis for a given voice; returns a blob URL.
+  // One-shot speech synthesis for a given voice; returns a durable data URL
+  // (survives re-renders, unlike a blob: URL which can be revoked/GC'd).
   const synthesizeBlob = useCallback(async (voice: string, text: string): Promise<string> => {
     const spoken = stripMarkdownForSpeech(text)
     if (!spoken) throw new Error('Nothing to speak')
@@ -532,7 +655,8 @@ export default function App() {
     })
     if (!res.ok) throw new Error(`TTS failed (${res.status})`)
     const blob = await res.blob()
-    return URL.createObjectURL(blob)
+    const b64 = await blobToBase64(blob)
+    return `data:audio/wav;base64,${b64}`
   }, [])
 
   // "Listen" plays the reply through the shared gapless player (so the floating
@@ -617,8 +741,28 @@ export default function App() {
     [synthesizeBlob],
   )
 
+  // Regenerate a reply's audio overview using a different voice.
+  const handleRespeak = useCallback(
+    async (messageId: string, text: string, voice: string) => {
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, speaking: true } : m)))
+      try {
+        const url = await synthesizeBlob(voice, text)
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, audioUrl: url, speaking: false } : m)),
+        )
+      } catch {
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, speaking: false } : m)))
+      }
+    },
+    [synthesizeBlob],
+  )
+
   const onNewChat = useCallback(() => {
     abortRef.current?.abort()
+    setSpeaking(null)
+    ttsPlayerRef.current?.stop()
+    const id = uid()
+    setCurrentId(id)
     setMessages([])
     setLastCtxUsed(0)
     setLiveContent('')
@@ -626,13 +770,78 @@ export default function App() {
     setLiveSteps([])
   }, [])
 
-  const meta = useMemo(() => {
-    const caps = capabilities
-    const parts: string[] = []
-    if (caps.includes('vision')) parts.push('images')
-    if (caps.includes('audio')) parts.push('audio')
-    return parts.length ? `Attachments: ${parts.join(', ')}` : 'No attachments'
-  }, [capabilities])
+  const openConversation = useCallback((id: string) => {
+    abortRef.current?.abort()
+    setSpeaking(null)
+    ttsPlayerRef.current?.stop()
+    const convo = loadConversations().find((c) => c.id === id)
+    if (!convo) return
+    setCurrentId(id)
+    setMessages(convo.messages)
+    setLiveContent('')
+    setLiveThinking('')
+    setLiveSteps([])
+    setSidebarOpen(false)
+  }, [])
+
+  const deleteConversation = useCallback(
+    (id: string) => {
+      setConversations((prev) => {
+        const next = prev.filter((c) => c.id !== id)
+        saveConversations(next)
+        return next
+      })
+      if (id === currentId) {
+        const remaining = loadConversations().filter((c) => c.id !== id)
+        if (remaining[0]) {
+          setCurrentId(remaining[0].id)
+          setMessages(remaining[0].messages)
+        } else {
+          const newId = uid()
+          setCurrentId(newId)
+          setMessages([])
+        }
+      }
+    },
+    [currentId],
+  )
+
+  // Aggregate references from assistant messages (most recent first).
+  const refs = useMemo(() => {
+    const sources = new Map<string, Source>()
+    const steps: string[] = []
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]
+      if (m.role !== 'assistant') continue
+      for (const s of m.sources ?? []) {
+        if (s.url && !sources.has(s.url)) sources.set(s.url, s)
+      }
+      for (const st of m.steps ?? []) steps.push(st)
+    }
+    return { sources: [...sources.values()], steps }
+  }, [messages])
+
+  const requestLocation = useCallback(() => {
+    if (!navigator.geolocation) {
+      alert('Geolocation is not available in this browser.')
+      return
+    }
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords
+        setLocation(`Latitude ${latitude.toFixed(4)}, Longitude ${longitude.toFixed(4)}`)
+        setLocating(false)
+      },
+      () => {
+        setLocating(false)
+        alert(
+          'Location permission was denied or unavailable. Tip: browsers only allow location on https:// or localhost.',
+        )
+      },
+      { timeout: 10000 },
+    )
+  }, [])
 
   const liveMessage: UIMessage | null = streaming
     ? {
@@ -643,6 +852,19 @@ export default function App() {
         steps: liveSteps,
       }
     : null
+
+  const voiceOptions = useMemo(() => {
+    const v: { value: string; label: string }[] = [
+      { value: 'af_heart', label: 'Heart' },
+      { value: 'af_bella', label: 'Bella' },
+      { value: 'af_nova', label: 'Nova' },
+      { value: 'af_sky', label: 'Sky' },
+    ]
+    if (settings.enableVertex) {
+      v.push({ value: 'Aoede', label: 'Aoede' }, { value: 'Kore', label: 'Kore' })
+    }
+    return v
+  }, [settings.enableVertex])
 
   const maxWidth = settings.chatLayout === 'compact' ? 'max-w-3xl' : 'max-w-4xl'
 
@@ -655,6 +877,16 @@ export default function App() {
           background:
             'radial-gradient(ellipse 60% 52% at 50% 56%, var(--glow) 0%, color-mix(in srgb, var(--glow) 45%, transparent) 40%, transparent 72%)',
         }}
+      />
+      <ChatsPanel
+        open={chatsOpen}
+        onClose={() => setChatsOpen(false)}
+        conversations={conversations}
+        currentId={currentId}
+        onOpenConversation={openConversation}
+        onDeleteConversation={deleteConversation}
+        onRenameConversation={renameConversation}
+        onNewChat={onNewChat}
       />
       <Sidebar
         settings={settings}
@@ -677,45 +909,63 @@ export default function App() {
       />
 
       <div className="flex min-h-screen w-full flex-1 flex-col">
-        {/* header */}
-        <header className="sticky top-0 z-20 border-b border-line bg-headerbg backdrop-blur-xl">
-          <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-4 py-2.5">
-            <div className="flex items-center gap-2">
+        {/* Floating top controls (no header bar) */}
+        <div className="pointer-events-none sticky top-0 z-20">
+          <div className="flex items-center justify-between px-3 py-2.5">
+            <div className="pointer-events-auto flex items-center gap-1.5">
               <button
-                className="rounded-lg p-1.5 text-muted hover:bg-surfacehover md:hidden"
-                onClick={() => setSidebarOpen(true)}
+                onClick={() => setChatsOpen(true)}
+                className="flex items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3 py-1.5 text-[0.88rem] font-medium text-soft shadow-sm backdrop-blur hover:bg-surfacehover transition-colors"
+                title="Chats"
               >
-                <Menu size={18} />
+                <Menu size={16} />
+                Chats
               </button>
-              <span className="text-[1.05rem] font-semibold flex items-center gap-1.5 text-app">
+              <span className="hidden items-center gap-1.5 px-1 text-[0.95rem] font-semibold text-app sm:flex">
                 <Sparkles size={16} className="text-brand-purple" />
-                Local LLM Chatbot
+                Local LLM
               </span>
             </div>
-            <div className="flex items-center gap-2 text-[0.88rem] text-muted">
+            <div className="pointer-events-auto flex items-center gap-1.5">
               {backendDown && (
-                <span className="flex items-center gap-1 text-red-400/80">
+                <span className="flex items-center gap-1 text-[0.8rem] text-red-400/80">
                   <WifiOff size={12} /> offline
                 </span>
               )}
-              <span className="max-w-[40vw] truncate">
-                Model: <span className="text-soft">{settings.model || 'none selected'}</span>
-              </span>
-              <span className="hidden sm:inline">· {meta}</span>
+              <button
+                onClick={() => setSidebarOpen(true)}
+                className="rounded-full border border-line bg-surface/90 p-2 text-muted shadow-sm backdrop-blur hover:bg-surfacehover hover:text-app transition-colors"
+                title="Settings"
+              >
+                <SettingsIcon size={17} />
+              </button>
+              <button
+                onClick={() => setRefsOpen((v) => !v)}
+                className={[
+                  'flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[0.85rem] font-medium shadow-sm backdrop-blur transition-colors',
+                  refsOpen
+                    ? 'border-brand-blue/40 bg-brand-blue/15 text-brand-blue'
+                    : 'border-line bg-surface/90 text-muted hover:bg-surfacehover hover:text-app',
+                ].join(' ')}
+                title="Show references / sources"
+              >
+                <Globe size={15} />
+                <span className="hidden sm:inline">Sources</span>
+              </button>
               <button
                 onClick={toggleTheme}
-                className="ml-1 rounded-lg p-1.5 text-muted hover:bg-surfacehover hover:text-app transition-colors"
+                className="rounded-full border border-line bg-surface/90 p-2 text-muted shadow-sm backdrop-blur hover:bg-surfacehover hover:text-app transition-colors"
                 title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               >
                 {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
               </button>
             </div>
           </div>
-        </header>
+        </div>
 
-        {/* Gemini-style floating play/pause + stop control while speaking */}
+        {/* Gemini-style floating play/pause + stop control while speaking (below header, safe margin) */}
         {speaking && (
-          <div className="fixed right-4 top-14 z-50 flex items-center gap-1 rounded-full border border-line bg-surface/95 px-1.5 py-1 shadow-lg shadow-black/30 backdrop-blur-xl animate-fade-up">
+          <div className="fixed right-4 top-20 z-50 flex items-center gap-1 rounded-full border border-line bg-surface/95 px-1.5 py-1 shadow-lg shadow-black/30 backdrop-blur-xl animate-fade-up">
             <span className="search-spark mx-1" />
             <button
               type="button"
@@ -736,6 +986,13 @@ export default function App() {
           </div>
         )}
 
+        <ReferencesDrawer
+          open={refsOpen}
+          onClose={() => setRefsOpen(false)}
+          sources={refs.sources}
+          steps={refs.steps}
+        />
+
         {/* messages */}
         <main ref={scrollRef} className="flex-1 overflow-y-auto">
           <div className={cnContainer(maxWidth)}>
@@ -749,6 +1006,9 @@ export default function App() {
                     message={m}
                     contextWindow={settings.contextWindow}
                     onSpeak={handleSpeak}
+                    voices={voiceOptions}
+                    currentVoice={settings.ttsVoice}
+                    onRespeak={handleRespeak}
                   />
                 ))}
                 {liveMessage && (
@@ -770,6 +1030,12 @@ export default function App() {
             disabled={!settings.model}
             streaming={streaming}
             onStop={handleStop}
+            models={displayedModels}
+            model={settings.model}
+            onSelectModel={(m) => update('model', m)}
+            location={location}
+            locating={locating}
+            onUseLocation={requestLocation}
           />
         </div>
       </div>

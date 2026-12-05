@@ -99,7 +99,8 @@ export function stripMarkdownForSpeech(md: string): string {
     .filter((line) => !/^\s*[-*_]{3,}\s*$/.test(line))
     .map((line) => line.replace(/\|/g, ' '))
     .join('\n')
-  text = text.replace(/^\s{0,3}#{1,6}\s+/gm, '') // headings
+  // Headings become their own sentence so TTS pauses before the body text.
+  text = text.replace(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/gm, (_m, h) => `${String(h).replace(/[*_`]/g, '')}.`)
   text = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '') // list markers
   text = text.replace(/[*_~>]/g, '') // emphasis / blockquote marks
   // Collapse spaces but keep newlines so the speaker can split rows/sections.

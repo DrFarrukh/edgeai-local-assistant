@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronRight, Sparkles } from 'lucide-react'
+import { ChevronDown, Sparkles } from 'lucide-react'
 import { Markdown } from './Markdown'
 import { SearchLine } from './SearchLine'
 import { cn } from '../lib/utils'
@@ -8,55 +8,43 @@ interface ThinkingPanelProps {
   steps: string[]
   thinking: string
   active: boolean
+  seconds?: number
   defaultOpen?: boolean
-  completeLabel?: string
 }
 
-export function ThinkingPanel({
-  steps,
-  thinking,
-  active,
-  defaultOpen = true,
-  completeLabel,
-}: ThinkingPanelProps) {
+export function ThinkingPanel({ steps, thinking, active, seconds, defaultOpen = false }: ThinkingPanelProps) {
   const [open, setOpen] = useState(defaultOpen)
   const hasContent = steps.length > 0 || thinking.trim().length > 0
   if (!hasContent) return null
 
+  // DeepSeek-style summary line: "Thought for Ns" / "Researching…"
   const label = active
-    ? 'Researching'
-    : completeLabel ?? (thinking ? 'Thought process' : 'Sources gathered')
+    ? 'Thinking'
+    : typeof seconds === 'number' && seconds > 0
+      ? `Thought for ${seconds} second${seconds === 1 ? '' : 's'}`
+      : 'Thought process'
 
   return (
     <div className="mb-2">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="group flex items-center gap-1.5 text-xs font-medium text-muted hover:text-soft transition-colors"
+        className="group inline-flex items-center gap-1.5 rounded-lg py-0.5 text-[0.85rem] font-medium text-muted hover:text-soft transition-colors"
       >
-        <ChevronRight
-          size={14}
-          className={cn('transition-transform', open && 'rotate-90')}
-        />
         {active ? (
-          <span className="search-shimmer text-xs">{label}…</span>
+          <Sparkles size={13} className="text-brand-purple" />
         ) : (
-          <span className="flex items-center gap-1.5">
-            <Sparkles size={12} className="text-brand-purple" />
-            {label}
-          </span>
+          <Sparkles size={13} className="text-brand-purple/80" />
         )}
+        {active ? <span className="search-shimmer">{label}…</span> : <span>{label}</span>}
+        <ChevronDown size={14} className={cn('transition-transform', open && 'rotate-180')} />
       </button>
       {open && (
-        <div className="mt-2 ml-1 animate-fade-up rounded-xl border border-line bg-surface2 px-3 py-2.5">
+        <div className="mt-2 ml-1 animate-fade-up border-l-2 border-line pl-3">
           {steps.length > 0 && (
             <div className="mb-1 space-y-0.5">
               {steps.map((step, i) => (
-                <SearchLine
-                  key={`${i}-${step}`}
-                  text={step}
-                  active={active && i === steps.length - 1}
-                />
+                <SearchLine key={`${i}-${step}`} text={step} active={active && i === steps.length - 1} />
               ))}
             </div>
           )}

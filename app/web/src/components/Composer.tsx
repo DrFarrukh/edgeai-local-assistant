@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus } from 'lucide-react'
+import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus, ChevronDown, Check, MapPin } from 'lucide-react'
 import { isAudioFile, float32ToWav, blobToBase64 } from '../lib/utils'
 import { transcribeAudio } from '../lib/api'
 
@@ -15,17 +15,36 @@ interface ComposerProps {
   disabled?: boolean
   streaming?: boolean
   onStop?: () => void
+  models?: string[]
+  model?: string
+  onSelectModel?: (model: string) => void
+  location?: string
+  locating?: boolean
+  onUseLocation?: () => void
 }
 
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/webm'
 
-export function Composer({ onSend, disabled, streaming, onStop }: ComposerProps) {
+export function Composer({
+  onSend,
+  disabled,
+  streaming,
+  onStop,
+  models,
+  model,
+  onSelectModel,
+  location,
+  locating,
+  onUseLocation,
+}: ComposerProps) {
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [recording, setRecording] = useState(false)
   const [recordSecs, setRecordSecs] = useState(0)
   const [transcribing, setTranscribing] = useState(false)
   const [liveCaption, setLiveCaption] = useState('')
+  const [modelOpen, setModelOpen] = useState(false)
+  const modelRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const audioInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -212,6 +231,15 @@ export function Composer({ onSend, disabled, streaming, onStop }: ComposerProps)
 
   useEffect(() => () => stopRecording(true), []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (!modelOpen) return
+    const onDoc = (e: MouseEvent) => {
+      if (modelRef.current && !modelRef.current.contains(e.target as Node)) setModelOpen(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
+  }, [modelOpen])
+
   const submit = () => {
     const trimmed = text.trim()
     if (!trimmed && attachments.length === 0) return
@@ -239,7 +267,21 @@ export function Composer({ onSend, disabled, streaming, onStop }: ComposerProps)
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-4">
+    <div className="mx-auto w-full max-w-3xl px-4 pb-7">
+      {onUseLocation && (
+        <div className="mb-2 flex justify-center">
+          <button
+            type="button"
+            onClick={onUseLocation}
+            disabled={locating}
+            className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[0.78rem] text-muted hover:text-soft hover:border-brand-blue/40 transition-colors disabled:opacity-60"
+            title="Share your location for accurate local/weather answers"
+          >
+            {locating ? <Loader2 size={12} className="animate-spin" /> : <MapPin size={12} />}
+            {location ? location : locating ? 'Getting location…' : 'Use my location'}
+          </button>
+        </div>
+      )}
       {attachments.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2">
           {attachments.map((a) => (
@@ -298,6 +340,41 @@ export function Composer({ onSend, disabled, streaming, onStop }: ComposerProps)
             placeholder="Ask anything, or attach an image / audio…"
             className="max-h-[200px] min-w-0 flex-1 resize-none bg-transparent py-2 text-[1rem] text-soft placeholder:text-faint outline-none disabled:opacity-50"
           />
+        )}
+
+        {/* Compact model picker (Gemini "Hydrogen ⌄" style) */}
+        {!recording && models && models.length > 0 && onSelectModel && (
+          <div className="relative shrink-0" ref={modelRef}>
+            <button
+              type="button"
+              onClick={() => setModelOpen((v) => !v)}
+              className="flex max-w-[160px] items-center gap-1 rounded-full px-2.5 py-1.5 text-[0.82rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors"
+              title={model}
+            >
+              <span className="truncate">{model || 'Model'}</span>
+              <ChevronDown size={14} className="shrink-0" />
+            </button>
+            {modelOpen && (
+              <div className="absolute bottom-full right-0 z-50 mb-1 max-h-64 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-xl shadow-black/40 animate-fade-up">
+                {models.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      onSelectModel(m)
+                      setModelOpen(false)
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${
+                      m === model ? 'bg-brand-blue/20 text-app' : 'text-soft hover:bg-surfacehover'
+                    }`}
+                  >
+                    <span className="truncate">{m}</span>
+                    {m === model && <Check size={13} className="shrink-0 text-brand-blue" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
         {/* While recording: stop (next to mic). While streaming: stop. Else: mic / send. */}

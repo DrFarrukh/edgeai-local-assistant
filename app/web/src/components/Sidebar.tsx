@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Settings as SettingsIcon, Plus, Power, Loader2, ChevronDown, Check, Play } from 'lucide-react'
+import {
+  Settings as SettingsIcon,
+  Plus,
+  Power,
+  Loader2,
+  ChevronDown,
+  Check,
+  Play,
+  X,
+} from 'lucide-react'
 import {
   CTX_OPTIONS,
   KOKORO_VOICES,
@@ -245,12 +254,13 @@ export function Sidebar({
 
   return (
     <>
-      {open && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={onClose} />}
+      {open && <div className="fixed inset-0 z-30 bg-black/40" onClick={onClose} />}
+
       <aside
         className={cn(
-          'fixed md:sticky top-0 z-40 h-screen w-[300px] shrink-0 overflow-y-auto',
-          'border-r border-line bg-sidebar backdrop-blur-xl transition-transform',
-          open ? 'translate-x-0' : '-translate-x-full md:translate-x-0',
+          'fixed right-0 top-0 z-40 flex h-screen w-[320px] max-w-[88vw] flex-col overflow-y-auto',
+          'border-l border-line bg-sidebar backdrop-blur-xl transition-transform',
+          open ? 'translate-x-0' : 'translate-x-full',
         )}
       >
         <div className="flex items-center justify-between px-4 pt-4 pb-3">
@@ -258,13 +268,22 @@ export function Sidebar({
             <SettingsIcon size={16} className="text-brand-purple" />
             <span className="text-sm font-semibold text-soft">Settings</span>
           </div>
-          <button
-            onClick={onNewChat}
-            className="flex items-center gap-1 rounded-lg bg-brand-blue/15 border border-brand-blue/25 px-2.5 py-1 text-xs font-medium text-brand-blue hover:bg-brand-blue/25 transition-colors"
-          >
-            <Plus size={13} />
-            New
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={onNewChat}
+              className="flex items-center gap-1 rounded-lg bg-brand-blue/15 border border-brand-blue/25 px-2.5 py-1 text-xs font-medium text-brand-blue hover:bg-brand-blue/25 transition-colors"
+            >
+              <Plus size={13} />
+              New
+            </button>
+            <button
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-muted hover:bg-surfacehover hover:text-app"
+              title="Close settings"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <div className="flex gap-1 px-3 pb-3">
