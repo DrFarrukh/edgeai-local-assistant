@@ -97,7 +97,7 @@ async def test_model_thinking_options_are_returned(client, monkeypatch):
 async def test_web_search_results_are_sent_to_model_and_returned_as_sources(client, monkeypatch):
     captured = {}
 
-    async def search(query):
+    async def search(query, max_results=25, **kwargs):
         assert query == "Latest local weather"
         return [{
             "title": "Weather report",
@@ -197,18 +197,41 @@ async def test_search_web_uses_tavily_when_api_key_set(monkeypatch):
 
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test-key")
 
-    async def fake_tavily(query, api_key):
+    async def fake_tavily(query, api_key, max_results=25):
         assert query == "python 3.13"
         assert api_key == "tvly-test-key"
         return [{"title": "Tavily", "url": "https://tavily.com", "snippet": "Result"}]
 
-    def fail_ddg(query):
+    def fail_ddg(query, max_results=25):
         raise AssertionError("DuckDuckGo should not be called when Tavily succeeds")
 
     monkeypatch.setattr(search_client, "_search_tavily", fake_tavily)
     monkeypatch.setattr(search_client, "_search_ddg_sync", fail_ddg)
 
     results = await search_client.search_web("python 3.13", provider="tavily")
+    assert results == [{"title": "Tavily", "url": "https://tavily.com", "snippet": "Result"}]
+
+
+@pytest.mark.asyncio
+async def test_search_web_uses_per_request_tavily_key(monkeypatch):
+    from app.backend import search_client
+
+    # Env var absent: the per-request key must still be used.
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+
+    async def fake_tavily(query, api_key, max_results=25):
+        assert api_key == "tvly-request-key"
+        return [{"title": "Tavily", "url": "https://tavily.com", "snippet": "Result"}]
+
+    def fail_ddg(query, max_results=25):
+        raise AssertionError("DuckDuckGo should not be called when a Tavily key is provided")
+
+    monkeypatch.setattr(search_client, "_search_tavily", fake_tavily)
+    monkeypatch.setattr(search_client, "_search_ddg_sync", fail_ddg)
+
+    results = await search_client.search_web(
+        "python 3.13", provider="tavily", tavily_api_key="tvly-request-key"
+    )
     assert results == [{"title": "Tavily", "url": "https://tavily.com", "snippet": "Result"}]
 
 
@@ -220,7 +243,7 @@ async def test_search_web_uses_ddg_without_api_key(monkeypatch):
     monkeypatch.setattr(
         search_client,
         "_search_ddg_sync",
-        lambda q: [{"title": "DDG", "url": "https://duckduckgo.com", "snippet": q}],
+        lambda q, max_results=25: [{"title": "DDG", "url": "https://duckduckgo.com", "snippet": q}],
     )
 
     results = await search_client.search_web("ollama")
@@ -233,14 +256,14 @@ async def test_search_web_falls_back_to_ddg_if_tavily_fails(monkeypatch):
 
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-bad-key")
 
-    async def broken_tavily(query, api_key):
+    async def broken_tavily(query, api_key, max_results=25):
         raise httpx.ConnectError("tavily unreachable")
 
     monkeypatch.setattr(search_client, "_search_tavily", broken_tavily)
     monkeypatch.setattr(
         search_client,
         "_search_ddg_sync",
-        lambda q: [{"title": "DDG Fallback", "url": "https://ddg.gg", "snippet": q}],
+        lambda q, max_results=25: [{"title": "DDG Fallback", "url": "https://ddg.gg", "snippet": q}],
     )
 
     results = await search_client.search_web("fallback test", provider="tavily")
@@ -251,11 +274,20 @@ async def test_search_web_falls_back_to_ddg_if_tavily_fails(monkeypatch):
 async def test_search_web_uses_vertex_when_selected(monkeypatch):
     from app.backend import search_client
 
-    async def fake_vertex(query):
+    async def fake_vertex(query, max_results=25):
         assert query == "vertex query"
         return [{"title": "Vertex", "url": "https://cloud.google.com", "snippet": "Grounded"}]
 
+    async def fake_vertex_available():
+        return True
+
     monkeypatch.setattr(search_client, "_search_vertex_ai", fake_vertex)
+    monkeypatch.setattr(search_client, "vertex_available", fake_vertex_available)
+    monkeypatch.setattr(
+        search_client,
+        "_search_ddg_sync",
+        lambda q, max_results=25: [],
+    )
     results = await search_client.search_web("vertex query", provider="vertex")
     assert results == [{"title": "Vertex", "url": "https://cloud.google.com", "snippet": "Grounded"}]
 
@@ -264,14 +296,18 @@ async def test_search_web_uses_vertex_when_selected(monkeypatch):
 async def test_search_web_vertex_falls_back_to_ddg_on_error(monkeypatch):
     from app.backend import search_client
 
-    async def broken_vertex(query):
+    async def broken_vertex(query, max_results=25):
         raise RuntimeError("vertex unavailable")
 
+    async def fake_vertex_available():
+        return True
+
     monkeypatch.setattr(search_client, "_search_vertex_ai", broken_vertex)
+    monkeypatch.setattr(search_client, "vertex_available", fake_vertex_available)
     monkeypatch.setattr(
         search_client,
         "_search_ddg_sync",
-        lambda q: [{"title": "DDG", "url": "https://ddg.gg", "snippet": q}],
+        lambda q, max_results=25: [{"title": "DDG", "url": "https://ddg.gg", "snippet": q}],
     )
 
     results = await search_client.search_web("vertex fallback", provider="vertex")
@@ -282,7 +318,7 @@ async def test_search_web_vertex_falls_back_to_ddg_on_error(monkeypatch):
 async def test_chat_passes_selected_search_provider(client, monkeypatch):
     captured = {}
 
-    async def search(query, provider="tavily"):
+    async def search(query, provider="tavily", max_results=25, **kwargs):
         captured["provider"] = provider
         return [{"title": "Vertex", "url": "https://cloud.google.com", "snippet": "Grounded"}]
 
@@ -320,7 +356,7 @@ async def test_chat_passes_selected_search_provider(client, monkeypatch):
 async def test_chat_tool_call_handles_followup_query(client, monkeypatch):
     captured = {}
 
-    async def search(query):
+    async def search(query, max_results=15, **kwargs):
         captured["query"] = query
         return [{"title": "Karachi Weather", "url": "https://example.com/khi", "snippet": "28C sunny"}]
 

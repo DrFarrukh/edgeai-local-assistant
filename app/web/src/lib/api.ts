@@ -1,0 +1,198 @@
+import type {
+  CapabilitiesResponse,
+  ChatChunk,
+  ChatRequest,
+  CloudModelsResponse,
+  ModelsResponse,
+  SpeechProvider,
+  SpeechStreamItem,
+  ThinkingOptionsResponse,
+} from './types'
+
+// Same-origin in dev via Vite proxy (/api -> backend). Override with VITE_BACKEND_URL.
+export const API_BASE = (import.meta.env.VITE_BACKEND_URL as string | undefined)?.replace(/\/$/, '') ?? '/api'
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let detail = res.statusText
+    try {
+      const body = await res.json()
+      detail = body?.detail ?? detail
+    } catch {
+      /* ignore */
+    }
+    throw new Error(detail || `Request failed (${res.status})`)
+  }
+  return res.json() as Promise<T>
+}
+
+export async function fetchModels(): Promise<ModelsResponse> {
+  return json<ModelsResponse>(await fetch(`${API_BASE}/models`))
+}
+
+export async function fetchCloudModels(): Promise<CloudModelsResponse> {
+  return json<CloudModelsResponse>(await fetch(`${API_BASE}/models/cloud`))
+}
+
+export async function fetchCapabilities(model: string): Promise<CapabilitiesResponse> {
+  return json<CapabilitiesResponse>(
+    await fetch(`${API_BASE}/models/capabilities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }),
+    }),
+  )
+}
+
+export async function fetchThinkingOptions(model: string): Promise<ThinkingOptionsResponse> {
+  return json<ThinkingOptionsResponse>(
+    await fetch(`${API_BASE}/models/thinking-options`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }),
+    }),
+  )
+}
+
+export async function unloadModel(model: string): Promise<void> {
+  await fetch(`${API_BASE}/models/unload`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model }),
+  })
+}
+
+export async function unloadAllModels(): Promise<string[]> {
+  const data = await json<{ models: string[] }>(await fetch(`${API_BASE}/models/unload-all`, { method: 'POST' }))
+  return data.models ?? []
+}
+
+export async function transcribeAudio(audioB64: string): Promise<string> {
+  const data = await json<{ text: string }>(
+    await fetch(`${API_BASE}/transcribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audio_b64: audioB64 }),
+    }),
+  )
+  return data.text ?? ''
+}
+
+/**
+ * Stream POST /chat as NDJSON. Calls `onChunk` for every parsed line.
+ * Resolves when the stream ends. Rejects on network failure or non-200.
+ */
+export async function streamChat(
+  request: ChatRequest,
+  onChunk: (chunk: ChatChunk) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal,
+  })
+  if (!res.ok || !res.body) {
+    let detail = `Request failed (${res.status})`
+    try {
+      const body = await res.json()
+      detail = body?.detail ?? detail
+    } catch {
+      /* ignore */
+    }
+    throw new Error(detail)
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let idx: number
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx).trim()
+      buffer = buffer.slice(idx + 1)
+      if (!line) continue
+      try {
+        onChunk(JSON.parse(line) as ChatChunk)
+      } catch {
+        /* skip malformed line */
+      }
+    }
+  }
+  const tail = buffer.trim()
+  if (tail) {
+    try {
+      onChunk(JSON.parse(tail) as ChatChunk)
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export interface SpeechStreamHandlers {
+  onAudio: (base64: string) => void
+  onError?: (message: string) => void
+}
+
+/**
+ * Streaming TTS helper. Starts reading GET /speech/stream/{id} and returns a
+ * controller to enqueue text chunks and close the stream.
+ */
+export function createSpeechStream(
+  streamId: string,
+  handlers: SpeechStreamHandlers,
+  signal?: AbortSignal,
+  model = 'gemini-2.5-flash-preview-tts',
+): {
+  enqueue: (text: string, done?: boolean, voice?: string, provider?: SpeechProvider) => Promise<void>
+  close: () => void
+} {
+  // Fire-and-forget reader over the NDJSON audio stream.
+  void (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/speech/stream/${encodeURIComponent(streamId)}`, { signal })
+      if (!res.ok || !res.body) return
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let idx: number
+        while ((idx = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, idx).trim()
+          buffer = buffer.slice(idx + 1)
+          if (!line) continue
+          try {
+            const item = JSON.parse(line) as SpeechStreamItem
+            if (item.error) handlers.onError?.(item.error)
+            else if (item.audio_b64) handlers.onAudio(item.audio_b64)
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    } catch {
+      /* aborted or network error */
+    }
+  })()
+
+  return {
+    enqueue: async (text, done = false, voice = 'af_heart', provider: SpeechProvider = 'kokoro') => {
+      await fetch(`${API_BASE}/speech/enqueue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stream_id: streamId, text, done, model, voice, provider }),
+      })
+    },
+    close: () => {
+      /* caller should enqueue done:true; kept for symmetry */
+    },
+  }
+}

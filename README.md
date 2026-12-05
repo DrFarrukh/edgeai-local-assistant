@@ -66,6 +66,31 @@ streamlit run app/frontend/app.py
 
 Open the URL printed by Streamlit (normally `http://localhost:8501`). The backend defaults to `http://localhost:8001`; override it with `CHAT_BACKEND_URL` if needed. Ollama defaults to `http://localhost:11434`.
 
+### Modern React web UI (recommended)
+
+A modern React + Vite + Tailwind single-page app lives in `app/web/`. It talks to the same FastAPI backend and includes animated, Gemini-style search status, streaming chat, sources, thinking panel, attachments, and voice. Requires Node 20+.
+
+Either run it in one shot:
+
+```bash
+cd ~/Desktop/Local_LLM
+./run-web.sh            # starts backend (:8001) + web UI (:8502)
+```
+
+Or start the two pieces manually:
+
+```bash
+# terminal 1 — backend
+uvicorn app.backend.main:app --host 127.0.0.1 --port 8001
+
+# terminal 2 — web UI
+cd app/web
+npm install
+npm run dev             # http://127.0.0.1:8502
+```
+
+The web UI proxies `/api/*` to the backend (see `app/web/vite.config.ts`; set `BACKEND_URL` to change it). The original Streamlit UI remains available as a fallback.
+
 ## Tests
 
 With `~/lla` activated, from the project directory run:
@@ -87,6 +112,12 @@ app/
     schemas.py       Validated API request/response models
   frontend/
     app.py           Streamlit interface and session conversation
+  web/               React + Vite + Tailwind web UI (modern alternative)
+    src/
+      App.tsx        Layout, streaming orchestration, TTS/STT
+      components/    Sidebar, Composer, MessageBubble, ThinkingPanel, SearchLine
+      lib/           API client, types, settings, utils
+run-web.sh           Launches backend + web UI together
 tests/
   test_backend.py    Backend API tests
 ```

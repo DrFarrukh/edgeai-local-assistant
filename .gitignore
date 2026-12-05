@@ -5,3 +5,7 @@ __pycache__/
 *.env
 .venv/
 .DS_Store
+
+# React web app
+app/web/node_modules/
+app/web/dist/

@@ -13,40 +13,61 @@ logger = logging.getLogger(__name__)
 
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 DEFAULT_VERTEX_SEARCH_MODEL = "gemini-3-flash-preview"
+DEFAULT_MAX_RESULTS = 25
 _VERTEX_TOKEN_TTL_SECONDS = 45 * 60
 _vertex_token_cache: Dict[str, object] = {"token": "", "expires_at": 0.0}
 
 
-def _search_ddg_sync(query: str, max_results: int = 5) -> List[Dict[str, str]]:
+def _dedupe_results(results: List[Dict[str, str]], max_results: int) -> List[Dict[str, str]]:
+    """Drop duplicate URLs and cap the list, preserving order."""
+    seen: set[str] = set()
+    unique: List[Dict[str, str]] = []
+    for result in results:
+        url = (result.get("url") or "").strip()
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        unique.append(result)
+        if len(unique) >= max_results:
+            break
+    return unique
+
+
+def _search_ddg_sync(query: str, max_results: int = DEFAULT_MAX_RESULTS) -> List[Dict[str, str]]:
     from ddgs import DDGS
 
-    results = DDGS(timeout=10).text(query, max_results=max_results)
-    return [
+    # ddgs returns up to `max_results` in a single call. Request a generous
+    # over-fetch (it also pages internally) and de-dupe down to the cap.
+    fetch_count = max(1, min(max_results, 100))
+    results = DDGS(timeout=10).text(query, max_results=fetch_count)
+    mapped = [
         {
-            "title": result.get("title", "Untitled result"),
+            "title": result.get("title") or "Untitled result",
             "url": result.get("href", ""),
             "snippet": result.get("body", ""),
         }
         for result in results
         if result.get("href")
     ]
+    return _dedupe_results(mapped, max_results)
 
 
-async def _search_tavily(query: str, api_key: str, max_results: int = 5) -> List[Dict[str, str]]:
-    async with httpx.AsyncClient(timeout=10) as client:
+async def _search_tavily(query: str, api_key: str, max_results: int = DEFAULT_MAX_RESULTS) -> List[Dict[str, str]]:
+    async with httpx.AsyncClient(timeout=20) as client:
         response = await client.post(
             TAVILY_SEARCH_URL,
             json={
                 "api_key": api_key,
                 "query": query,
                 "max_results": max_results,
-                "search_depth": "basic",
+                "search_depth": "advanced",
+                "include_raw_content": False,
             },
         )
         response.raise_for_status()
         data = response.json()
 
-    return [
+    mapped = [
         {
             "title": result.get("title") or "Untitled result",
             "url": result.get("url", ""),
@@ -55,6 +76,7 @@ async def _search_tavily(query: str, api_key: str, max_results: int = 5) -> List
         for result in data.get("results", [])
         if result.get("url")
     ]
+    return _dedupe_results(mapped, max_results)
 
 
 def _get_vertex_project() -> str:
@@ -92,7 +114,49 @@ def _get_vertex_access_token(force_refresh: bool = False) -> str:
     return token
 
 
-async def _search_vertex_ai(query: str) -> List[Dict[str, str]]:
+async def vertex_available() -> bool:
+    """Return True if a GCP project and access token can be resolved for Vertex grounding."""
+    try:
+        await asyncio.to_thread(_get_vertex_project)
+        await asyncio.to_thread(_get_vertex_access_token, False)
+        return True
+    except Exception as exc:
+        logger.info("Vertex AI grounding unavailable: %s", exc)
+        return False
+
+
+_VERTEX_REDIRECT_HOST = "vertexaisearch.cloud.google.com"
+
+
+def _resolve_vertex_url(uri: str, title: str) -> str:
+    """Vertex grounding returns opaque redirect URLs; expose the real domain when we can.
+
+    The `title` field from grounding chunks is usually the bare source domain
+    (e.g. "nust.edu.pk"). Prefer that so downstream fetch_page and the UI show a
+    meaningful, clickable domain instead of a long grounding-api-redirect link.
+    """
+    title = (title or "").strip()
+    domain_guess = title if title and "/" not in title and " " not in title else ""
+
+    if _VERTEX_REDIRECT_HOST not in uri:
+        return uri
+
+    # Best effort: resolve the redirect to its final URL without downloading the body.
+    try:
+        with httpx.Client(timeout=6, follow_redirects=True) as client:
+            response = client.head(uri)
+            final = str(response.url)
+            if final.startswith(("http://", "https://")) and _VERTEX_REDIRECT_HOST not in final:
+                return final
+    except Exception:
+        pass
+
+    if domain_guess:
+        return f"https://{domain_guess}"
+    return uri
+
+
+async def _search_vertex_ai(query: str, max_results: int = DEFAULT_MAX_RESULTS) -> List[Dict[str, str]]:
     project = await asyncio.to_thread(_get_vertex_project)
     location = (
         os.getenv("VERTEX_LOCATION", "").strip()
@@ -113,8 +177,8 @@ async def _search_vertex_ai(query: str) -> List[Dict[str, str]]:
                 "parts": [
                     {
                         "text": (
-                            "Search Google and provide current factual information "
-                            f"for: {query}"
+                            "Search Google and cite as many distinct, credible sources as possible "
+                            f"while gathering current factual information for: {query}"
                         )
                     }
                 ],
@@ -123,13 +187,13 @@ async def _search_vertex_ai(query: str) -> List[Dict[str, str]]:
         "tools": [{"google_search": {}}],
         "generationConfig": {
             "temperature": 0.0,
-            "maxOutputTokens": 1024,
+            "maxOutputTokens": max(1024, max_results * 96),
             "thinkingConfig": {"thinkingLevel": "MINIMAL"},
         },
     }
 
     token = await asyncio.to_thread(_get_vertex_access_token, False)
-    async with httpx.AsyncClient(timeout=20) as client:
+    async with httpx.AsyncClient(timeout=30) as client:
         response = await client.post(
             url,
             headers={"Authorization": f"Bearer {token}"},
@@ -166,7 +230,9 @@ async def _search_vertex_ai(query: str) -> List[Dict[str, str]]:
             chunk_snippets.setdefault(idx, []).append(seg_text)
 
     results: List[Dict[str, str]] = []
-    for idx, chunk in enumerate(chunks[:5]):
+    for idx, chunk in enumerate(chunks):
+        if len(results) >= max_results:
+            break
         web = chunk.get("web") or {}
         chunk_url = web.get("uri", "")
         if not chunk_url:
@@ -175,10 +241,11 @@ async def _search_vertex_ai(query: str) -> List[Dict[str, str]]:
         results.append(
             {
                 "title": web.get("title") or "Google Search result",
-                "url": chunk_url,
+                "url": _resolve_vertex_url(chunk_url, web.get("title") or ""),
                 "snippet": " ".join(snippets) if snippets else summary_text,
             }
         )
+    results = _dedupe_results(results, max_results)
 
     if not results and summary_text:
         results.append(
@@ -196,35 +263,50 @@ async def search_web(
     query: str,
     provider: str = "ddg",
     site: str | None = None,
-    max_results: int = 5,
+    max_results: int = DEFAULT_MAX_RESULTS,
+    tavily_api_key: str | None = None,
 ) -> List[Dict[str, str]]:
-    """Search the web using the selected provider ('ddg', 'tavily', or 'vertex') with DDG fallback."""
+    """Search the web with provider preference and graceful fallbacks.
+
+    - 'vertex': uses Google Vertex grounding when a GCP project/token is available,
+      and always merges in DuckDuckGo results for extra coverage; falls back to
+      DuckDuckGo only if Vertex is unavailable or errors.
+    - 'tavily': uses Tavily when a key is provided (per-request or TAVILY_API_KEY),
+      else DuckDuckGo.
+    - 'ddg' (default): DuckDuckGo.
+    """
     if not query or not query.strip():
         return []
     full_query = f"site:{site.strip()} {query.strip()}" if site and site.strip() else query.strip()
     chosen = (provider or "ddg").strip().lower()
-
-    ddg_args = (full_query,) if max_results == 5 else (full_query, max_results)
-    tavily_args = (full_query, tavily_key) if "tavily_key" in locals() else ()
+    max_results = max(1, int(max_results))
 
     if chosen == "vertex":
+        vertex_results: List[Dict[str, str]] = []
+        if await vertex_available():
+            try:
+                vertex_results = await _search_vertex_ai(full_query, max_results)
+            except Exception as exc:
+                logger.warning("Vertex AI search failed, falling back to DuckDuckGo: %s", exc)
+        if not vertex_results:
+            return await asyncio.to_thread(_search_ddg_sync, full_query, max_results)
+        # Merge DuckDuckGo for broader coverage (e.g. niche academic pages Vertex skips).
         try:
-            return await _search_vertex_ai(full_query)
+            ddg_results = await asyncio.to_thread(_search_ddg_sync, full_query, max_results)
         except Exception as exc:
-            logger.warning("Vertex AI search failed, falling back to DuckDuckGo: %s", exc)
-            return await asyncio.to_thread(_search_ddg_sync, *ddg_args)
+            logger.warning("DuckDuckGo merge failed, using Vertex results only: %s", exc)
+            ddg_results = []
+        return _dedupe_results(vertex_results + ddg_results, max_results)
 
     if chosen == "tavily":
-        tavily_key = os.getenv("TAVILY_API_KEY", "").strip()
+        tavily_key = (tavily_api_key or os.getenv("TAVILY_API_KEY", "")).strip()
         if tavily_key:
             try:
-                if max_results == 5:
-                    return await _search_tavily(full_query, tavily_key)
                 return await _search_tavily(full_query, tavily_key, max_results)
             except Exception as exc:
                 logger.warning("Tavily search failed, falling back to DuckDuckGo: %s", exc)
 
-    return await asyncio.to_thread(_search_ddg_sync, *ddg_args)
+    return await asyncio.to_thread(_search_ddg_sync, full_query, max_results)
 
 
 def _extract_html_sync(html_text: str, base_url: str, max_chars: int) -> Dict[str, object]:

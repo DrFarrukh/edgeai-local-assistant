@@ -16,6 +16,7 @@ class ChatRequest(BaseModel):
     web_search: bool = False
     deep_research: bool = False
     search_provider: Literal["tavily", "vertex", "ddg"] = "ddg"
+    tavily_api_key: Optional[str] = None
     system_prompt: Optional[str] = None
 
 class ModelListResponse(BaseModel):

@@ -42,6 +42,8 @@ if "search_provider" not in st.session_state:
     st.session_state.search_provider = "ddg"
 if "enable_tavily" not in st.session_state:
     st.session_state.enable_tavily = False
+if "tavily_api_key" not in st.session_state:
+    st.session_state.tavily_api_key = ""
 if "enable_vertex" not in st.session_state:
     st.session_state.enable_vertex = False
 if "enable_cloud_models" not in st.session_state:
@@ -98,6 +100,14 @@ with st.sidebar:
             key="enable_tavily",
             help="Allow selecting Tavily web search (uses TAVILY_API_KEY, falls back to DuckDuckGo).",
         )
+        if st.session_state.enable_tavily:
+            st.session_state.tavily_api_key = st.text_input(
+                "Tavily API key",
+                value=st.session_state.tavily_api_key,
+                type="password",
+                help="Optional. Paste your Tavily key here to use it for this session. "
+                "Leave blank to fall back to the backend TAVILY_API_KEY env var, then DuckDuckGo.",
+            )
         st.toggle(
             "Enable Google Vertex AI",
             key="enable_vertex",
@@ -358,6 +368,67 @@ st.markdown(
         max-height: 85vh !important;
         object-fit: contain !important;
     }}
+
+    /* Gemini-style animated gradient on the active search status line */
+    @keyframes llm-gradient-move {{
+        0%   {{ background-position: 0% 50%; }}
+        100% {{ background-position: 200% 50%; }}
+    }}
+    @keyframes llm-search-pulse {{
+        0%, 100% {{ opacity: 0.35; transform: scale(0.85); }}
+        50%      {{ opacity: 1; transform: scale(1.2); }}
+    }}
+    @keyframes llm-dot-bounce {{
+        0%, 80%, 100% {{ transform: translateY(0); opacity: 0.4; }}
+        40%           {{ transform: translateY(-4px); opacity: 1; }}
+    }}
+    .llm-search-line {{
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        font-weight: 600;
+        background-image: linear-gradient(
+            90deg,
+            #4285f4, #9b72cb, #d96570, #f5a623, #9b72cb, #4285f4
+        );
+        background-size: 200% auto;
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        -webkit-text-fill-color: transparent;
+        animation: llm-gradient-move 2.2s linear infinite;
+    }}
+    .llm-search-line .llm-spark {{
+        display: inline-block;
+        width: 0.6rem;
+        height: 0.6rem;
+        border-radius: 50%;
+        background: radial-gradient(circle, #4285f4 0%, #9b72cb 60%, #d96570 100%);
+        box-shadow: 0 0 8px rgba(155, 114, 203, 0.85);
+        animation: llm-search-pulse 1.1s ease-in-out infinite;
+        flex: 0 0 auto;
+    }}
+    .llm-search-dots {{
+        display: inline-flex;
+        gap: 2px;
+        margin-left: 2px;
+    }}
+    .llm-search-dots i {{
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: currentColor;
+        color: #9b72cb;
+        animation: llm-dot-bounce 1.2s infinite ease-in-out;
+    }}
+    .llm-search-dots i:nth-child(2) {{ animation-delay: 0.15s; }}
+    .llm-search-dots i:nth-child(3) {{ animation-delay: 0.3s; }}
+    .llm-search-step {{
+        opacity: 0.72;
+        border-left: 2px solid rgba(155, 114, 203, 0.35);
+        padding-left: 0.6rem;
+        margin: 0.15rem 0;
+    }}
     </style>
     """,
     unsafe_allow_html=True,
@@ -548,6 +619,39 @@ def _format_stats_caption(stats: tuple, ctx_total: int) -> str:
         f"Generation: {stats[0]:.2f}s · Tokens: {stats[1]} · Speed: {stats[2]:.2f} tokens/s "
         f"· Context: {ctx_u:,} / {ctx_total:,} ({ctx_p:.1f}%)"
     )
+
+
+def _html_escape(text: str) -> str:
+    return (
+        (text or "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
+def _render_thinking_html(steps: list[str], active: bool, thinking_text: str) -> str:
+    """Build the thinking panel HTML: colorful animated search lines + plain reasoning text."""
+    parts: list[str] = []
+    if steps:
+        parts.append("<div style='margin:0.1rem 0 0.35rem 0;'>")
+        for i, step in enumerate(steps):
+            is_active = active and i == len(steps) - 1
+            safe = _html_escape(step)
+            if is_active:
+                parts.append(
+                    "<div class='llm-search-line'>"
+                    "<span class='llm-spark'></span>"
+                    f"<span>{safe}</span>"
+                    "<span class='llm-search-dots'><i></i><i></i><i></i></span>"
+                    "</div>"
+                )
+            else:
+                parts.append(f"<div class='llm-search-step'>{safe}</div>")
+        parts.append("</div>")
+    if thinking_text:
+        parts.append(thinking_text)
+    return "\n".join(parts)
 
 
 # Chat Interface
@@ -760,6 +864,7 @@ if _chat_value:
                             "web_search": st.session_state.web_search,
                             "deep_research": st.session_state.deep_research,
                             "search_provider": st.session_state.search_provider,
+                            "tavily_api_key": st.session_state.tavily_api_key or None,
                             "system_prompt": st.session_state.system_prompt
                         }, timeout=None) as response:
                             if response.status_code != 200:

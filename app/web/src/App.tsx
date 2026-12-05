@@ -1,0 +1,609 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Menu, Sparkles, WifiOff } from 'lucide-react'
+import { Sidebar } from './components/Sidebar'
+import { Composer, type PendingAttachment } from './components/Composer'
+import { MessageBubble, type UIMessage } from './components/MessageBubble'
+import {
+  API_BASE,
+  createSpeechStream,
+  fetchCapabilities,
+  fetchCloudModels,
+  fetchModels,
+  fetchThinkingOptions,
+  streamChat,
+  transcribeAudio,
+  unloadAllModels,
+} from './lib/api'
+import {
+  DEFAULT_SETTINGS,
+  isCloudModel,
+  pickDefaultModel,
+  visibleModels,
+  type Settings,
+} from './lib/settings'
+import type {
+  ChatMessage,
+  ChatRequest,
+  GenerationStats,
+  SearchProvider,
+  Source,
+} from './lib/types'
+import {
+  base64ToDataUrl,
+  fileToBase64,
+  popCompleteSentences,
+  uid,
+  voiceToProvider,
+} from './lib/utils'
+
+function SettingsStore() {
+  const [settings, setSettings] = useState<Settings>(() => {
+    try {
+      const raw = localStorage.getItem('local-llm-settings')
+      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
+    } catch {
+      /* ignore */
+    }
+    return DEFAULT_SETTINGS
+  })
+  const update = useCallback(<K extends keyof Settings>(key: K, value: Settings[K]) => {
+    setSettings((prev) => {
+      const next = { ...prev, [key]: value }
+      try {
+        localStorage.setItem('local-llm-settings', JSON.stringify(next))
+      } catch {
+        /* ignore */
+      }
+      return next
+    })
+  }, [])
+  return { settings, update }
+}
+
+export default function App() {
+  const { settings, update } = SettingsStore()
+
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [allModels, setAllModels] = useState<string[]>([])
+  const [modelsLoading, setModelsLoading] = useState(true)
+  const [modelsError, setModelsError] = useState<string | null>(null)
+  const [capabilities, setCapabilities] = useState<string[]>([])
+  const [thinkLevels, setThinkLevels] = useState<string[]>([])
+  const [thinkingSupported, setThinkingSupported] = useState(true)
+  const [backendDown, setBackendDown] = useState(false)
+
+  const [messages, setMessages] = useState<UIMessage[]>([])
+  const [streaming, setStreaming] = useState(false)
+  const [liveSteps, setLiveSteps] = useState<string[]>([])
+  const [liveThinking, setLiveThinking] = useState('')
+  const [liveContent, setLiveContent] = useState('')
+  const [lastCtxUsed, setLastCtxUsed] = useState(0)
+
+  const abortRef = useRef<AbortController | null>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const ttsStream = useRef<ReturnType<typeof createSpeechStream> | null>(null)
+  const ttsAudioEl = useRef<HTMLAudioElement | null>(null)
+
+  // ---- Load models ----
+  const loadModels = useCallback(async () => {
+    setModelsLoading(true)
+    setModelsError(null)
+    try {
+      const res = await fetchModels()
+      let list = res.models ?? []
+      if (settings.enableCloudModels) {
+        try {
+          const cloud = await fetchCloudModels()
+          list = [...list, ...(cloud.vertex ?? []), ...(cloud.aistudio ?? [])]
+        } catch {
+          /* ignore */
+        }
+      }
+      setAllModels(list)
+      setBackendDown(false)
+      const shown = visibleModels(list, settings.showAllModels)
+      if (!shown.includes(settings.model)) {
+        const pick = pickDefaultModel(shown)
+        if (pick) update('model', pick)
+      }
+    } catch (e) {
+      setModelsError(e instanceof Error ? e.message : 'Could not fetch models from backend.')
+      setBackendDown(true)
+    } finally {
+      setModelsLoading(false)
+    }
+  }, [settings.enableCloudModels, settings.showAllModels, settings.model, update])
+
+  useEffect(() => {
+    void loadModels()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.enableCloudModels])
+
+  // Re-evaluate default model when the filtered list changes.
+  const displayedModels = useMemo(
+    () => visibleModels(allModels, settings.showAllModels),
+    [allModels, settings.showAllModels],
+  )
+  useEffect(() => {
+    if (displayedModels.length && !displayedModels.includes(settings.model)) {
+      update('model', pickDefaultModel(displayedModels))
+    }
+  }, [displayedModels, settings.model, update])
+
+  // ---- Capabilities + thinking options per model ----
+  useEffect(() => {
+    const model = settings.model
+    if (!model) return
+    if (isCloudModel(model)) {
+      setCapabilities([])
+      setThinkLevels([])
+      setThinkingSupported(false)
+      return
+    }
+    let cancelled = false
+    ;(async () => {
+      try {
+        const caps = await fetchCapabilities(model)
+        if (!cancelled) setCapabilities(caps.capabilities ?? [])
+      } catch {
+        if (!cancelled) setCapabilities([])
+      }
+      try {
+        const opts = await fetchThinkingOptions(model)
+        if (cancelled) return
+        const levels = (opts.values ?? []).filter((v): v is string => typeof v === 'string')
+        const supported = (opts.values ?? []).some((v) => v === true || typeof v === 'string')
+        setThinkLevels(levels)
+        setThinkingSupported(supported)
+        if (levels.length && !levels.includes(settings.thinkLevel)) {
+          update('thinkLevel', levels[0])
+        }
+      } catch {
+        if (!cancelled) {
+          setThinkLevels([])
+          setThinkingSupported(false)
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.model])
+
+  // ---- Auto-scroll ----
+  useEffect(() => {
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages, liveContent, liveThinking, liveSteps])
+
+  const enqueueTts = useCallback(
+    (text: string, done = false) => {
+      if (!ttsStream.current) return
+      void ttsStream.current.enqueue(text.slice(0, 4096), done, settings.ttsVoice, voiceToProvider(settings.ttsVoice))
+    },
+    [settings.ttsVoice],
+  )
+
+  const playTtsChunk = useCallback((b64: string) => {
+    const audio = new Audio(base64ToDataUrl(b64))
+    ttsAudioEl.current = audio
+    audio.play().catch(() => {
+      /* autoplay may be blocked */
+    })
+  }, [])
+
+  // ---- Build wire messages ----
+  const toWireMessages = (msgs: UIMessage[]): ChatMessage[] =>
+    msgs.map((m) => {
+      const images: string[] = []
+      if (m.role === 'user' && m.media) {
+        for (const md of m.media) if (md.kind === 'image') images.push(md.data)
+      }
+      return { role: m.role, content: m.content, images }
+    })
+
+  const handleSend = useCallback(
+    async (text: string, attachments: PendingAttachment[]) => {
+      if (!settings.model) return
+
+      let prompt = text
+      const media: UIMessage['media'] = []
+      const imageB64: string[] = []
+      let hasAudio = false
+      let firstAudioB64 = ''
+      let hasImage = false
+
+      for (const att of attachments) {
+        const b64 = await fileToBase64(att.file)
+        media.push({ kind: att.isAudio ? 'audio' : 'image', name: att.file.name, data: b64 })
+        if (att.isAudio) {
+          hasAudio = true
+          if (!firstAudioB64) firstAudioB64 = b64
+        } else {
+          hasImage = true
+          imageB64.push(b64)
+        }
+      }
+
+      // Capability guard (refresh live if attachments present).
+      let caps = capabilities
+      if (attachments.length) {
+        try {
+          caps = (await fetchCapabilities(settings.model)).capabilities ?? caps
+          setCapabilities(caps)
+        } catch {
+          /* keep cached */
+        }
+      }
+
+      // Auto-transcribe audio when no text given.
+      if (hasAudio && !prompt.trim() && firstAudioB64) {
+        try {
+          const t = await transcribeAudio(firstAudioB64)
+          if (t.trim()) prompt = t.trim()
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const needs: string[] = []
+      if (hasImage && isCloudModel(settings.model) && !caps.includes('vision')) needs.push('vision')
+      let forwardImages = imageB64
+      if (hasAudio && !caps.includes('audio')) {
+        if (prompt.trim()) {
+          forwardImages = imageB64 // drop audio from wire, keep images
+        } else {
+          needs.push('audio')
+        }
+      }
+      if (needs.length) {
+        alert(
+          `Model ${settings.model} cannot process ${needs.join(' and ')} input. Pick a capable model (e.g. gemma4:e4b for images, lfm3-omni for audio).`,
+        )
+        return
+      }
+
+      const userMsg: UIMessage = {
+        id: uid(),
+        role: 'user',
+        content: prompt,
+        media: media.length ? media : undefined,
+      }
+      // Attach base64 images for wire (stored separately via media already)
+      const wireUser: ChatMessage = { role: 'user', content: prompt, images: forwardImages }
+      const history = [...messages, userMsg]
+      setMessages(history)
+
+      // Prepare request
+      const thinkValue = settings.thinkingEnabled
+        ? thinkLevels.length
+          ? settings.thinkLevel
+          : true
+        : false
+      const provider = (settings.searchProvider ?? 'ddg') as SearchProvider
+
+      const request: ChatRequest = {
+        model: settings.model,
+        messages: [
+          ...toWireMessages(messages),
+          wireUser,
+        ],
+        temperature: settings.temperature,
+        context_window: settings.contextWindow,
+        think: thinkValue,
+        web_search: settings.webSearch,
+        deep_research: settings.deepResearch,
+        search_provider: provider,
+        tavily_api_key: settings.tavilyApiKey || null,
+        system_prompt: settings.systemPrompt || null,
+      }
+
+      setStreaming(true)
+      setLiveSteps([])
+      setLiveThinking('')
+      setLiveContent('')
+      setSidebarOpen(false)
+
+      // Start streaming TTS if enabled.
+      let ttsBuffer = ''
+      if (settings.ttsEnabled) {
+        const id = uid()
+        ttsStream.current = createSpeechStream(id, {
+          onAudio: playTtsChunk,
+          onError: (m) => console.warn('TTS error:', m),
+        })
+      } else {
+        ttsStream.current = null
+      }
+
+      const controller = new AbortController()
+      abortRef.current = controller
+
+      let accumulator = ''
+      let thinkingAcc = ''
+      let steps: string[] = []
+      let sources: Source[] = []
+      let stats: GenerationStats | undefined
+
+      const flushTts = (chunk: string) => {
+        if (!ttsStream.current) return
+        ttsBuffer += chunk
+        const { ready, rest } = popCompleteSentences(ttsBuffer)
+        ttsBuffer = rest
+        for (const sentence of ready) enqueueTts(sentence, false)
+      }
+
+      try {
+        await streamChat(
+          request,
+          (chunk) => {
+            if ('search_status' in chunk) {
+              steps = [...steps, chunk.search_status]
+              setLiveSteps(steps)
+            } else if ('search_results' in chunk) {
+              const seen = new Set(sources.map((s) => s.url))
+              for (const s of chunk.search_results) {
+                if (s.url && !seen.has(s.url)) {
+                  seen.add(s.url)
+                  sources.push(s)
+                }
+              }
+            } else if ('search_error' in chunk) {
+              steps = [...steps, `⚠️ ${chunk.search_error}`]
+              setLiveSteps(steps)
+            } else if ('error' in chunk) {
+              steps = [...steps, `⚠️ ${chunk.error}`]
+              setLiveSteps(steps)
+            } else if ('message' in chunk) {
+              const msg = chunk.message
+              if (msg.thinking) {
+                thinkingAcc += msg.thinking
+                setLiveThinking(thinkingAcc)
+              }
+              if (msg.content) {
+                accumulator += msg.content
+                setLiveContent(accumulator)
+                flushTts(msg.content)
+              }
+            }
+            if ('done' in chunk && chunk.done) {
+              const totalDur = (chunk.total_duration ?? 0) / 1e9
+              const evalCount = chunk.eval_count ?? 0
+              const evalDur = (chunk.eval_duration ?? 0) / 1e9
+              const tps = evalCount && evalDur > 0 ? evalCount / evalDur : 0
+              const ctxUsed = (chunk.prompt_eval_count ?? 0) + evalCount
+              if (ctxUsed) setLastCtxUsed(ctxUsed)
+              stats = {
+                totalDurationSec: totalDur || 0,
+                evalCount,
+                tokensPerSec: tps,
+                contextUsed: ctxUsed,
+              }
+            }
+          },
+          controller.signal,
+        )
+      } catch (e) {
+        if (!(e instanceof DOMException && e.name === 'AbortError')) {
+          steps = [...steps, `⚠️ ${e instanceof Error ? e.message : 'Connection error'}`]
+          setLiveSteps(steps)
+        }
+      } finally {
+        if (ttsStream.current) {
+          const tail = ttsBuffer.trim()
+          enqueueTts(tail, true)
+          ttsStream.current = null
+        }
+        const assistant: UIMessage = {
+          id: uid(),
+          role: 'assistant',
+          content: accumulator,
+          thinking: thinkingAcc || undefined,
+          steps: steps.length ? steps : undefined,
+          sources: sources.length ? sources : undefined,
+          stats,
+        }
+        setMessages((prev) => [...prev, assistant])
+        setStreaming(false)
+        setLiveSteps([])
+        setLiveThinking('')
+        setLiveContent('')
+        abortRef.current = null
+      }
+    },
+    [
+      settings.model,
+      settings.temperature,
+      settings.contextWindow,
+      settings.thinkingEnabled,
+      settings.thinkLevel,
+      settings.webSearch,
+      settings.deepResearch,
+      settings.searchProvider,
+      settings.tavilyApiKey,
+      settings.systemPrompt,
+      settings.ttsEnabled,
+      settings.ttsVoice,
+      capabilities,
+      messages,
+      thinkLevels,
+      enqueueTts,
+      playTtsChunk,
+    ],
+  )
+
+  const handleStop = useCallback(() => {
+    abortRef.current?.abort()
+  }, [])
+
+  const handleSpeak = useCallback(
+    async (text: string) => {
+      const provider = voiceToProvider(settings.ttsVoice)
+      const body =
+        provider === 'ollama'
+          ? { provider: 'ollama', model: 'lfm3-omni:latest', input: text.slice(0, 4096) }
+          : { provider, voice: settings.ttsVoice, input: text.slice(0, 4096) }
+      try {
+        const res = await fetch(`${API_BASE}/speech`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        if (!res.ok) return
+        const blob = await res.blob()
+        new Audio(URL.createObjectURL(blob)).play().catch(() => {})
+      } catch {
+        /* ignore */
+      }
+    },
+    [settings.ttsVoice],
+  )
+
+  const onNewChat = useCallback(() => {
+    abortRef.current?.abort()
+    setMessages([])
+    setLastCtxUsed(0)
+    setLiveContent('')
+    setLiveThinking('')
+    setLiveSteps([])
+  }, [])
+
+  const meta = useMemo(() => {
+    const caps = capabilities
+    const parts: string[] = []
+    if (caps.includes('vision')) parts.push('images')
+    if (caps.includes('audio')) parts.push('audio')
+    return parts.length ? `Attachments: ${parts.join(', ')}` : 'No attachments'
+  }, [capabilities])
+
+  const liveMessage: UIMessage | null = streaming
+    ? {
+        id: 'live',
+        role: 'assistant',
+        content: liveContent,
+        thinking: liveThinking,
+        steps: liveSteps,
+      }
+    : null
+
+  const maxWidth = settings.chatLayout === 'compact' ? 'max-w-3xl' : 'max-w-4xl'
+
+  return (
+    <div className="flex min-h-screen">
+      {/* background glow */}
+      <div
+        className="pointer-events-none fixed inset-0 -z-10"
+        style={{
+          background:
+            'radial-gradient(ellipse 60% 52% at 50% 56%, rgba(120,185,255,0.18) 0%, rgba(160,210,255,0.08) 40%, transparent 72%)',
+        }}
+      />
+      <Sidebar
+        settings={settings}
+        update={update}
+        models={displayedModels}
+        modelsLoading={modelsLoading}
+        modelsError={modelsError}
+        thinkLevels={thinkLevels}
+        thinkingSupported={thinkingSupported}
+        capabilities={capabilities}
+        lastCtxUsed={lastCtxUsed}
+        onNewChat={onNewChat}
+        onUnloadAll={async () => {
+          await unloadAllModels()
+        }}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+      />
+
+      <div className="flex min-h-screen w-full flex-1 flex-col">
+        {/* header */}
+        <header className="sticky top-0 z-20 border-b border-white/8 bg-[#0b0e14]/80 backdrop-blur-xl">
+          <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <button
+                className="rounded-lg p-1.5 text-white/60 hover:bg-white/8 md:hidden"
+                onClick={() => setSidebarOpen(true)}
+              >
+                <Menu size={18} />
+              </button>
+              <span className="text-[1.05rem] font-semibold flex items-center gap-1.5">
+                <Sparkles size={16} className="text-brand-purple" />
+                Local LLM Chatbot
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[0.78rem] text-white/45">
+              {backendDown && (
+                <span className="flex items-center gap-1 text-red-400/80">
+                  <WifiOff size={12} /> offline
+                </span>
+              )}
+              <span className="max-w-[40vw] truncate">
+                Model: <span className="text-white/75">{settings.model || 'none selected'}</span>
+              </span>
+              <span className="hidden sm:inline">· {meta}</span>
+            </div>
+          </div>
+        </header>
+
+        {/* messages */}
+        <main ref={scrollRef} className="flex-1 overflow-y-auto">
+          <div className={cnContainer(maxWidth)}>
+            {messages.length === 0 && !streaming ? (
+              <EmptyState model={settings.model} />
+            ) : (
+              <div className="space-y-5 py-6">
+                {messages.map((m) => (
+                  <MessageBubble
+                    key={m.id}
+                    message={m}
+                    contextWindow={settings.contextWindow}
+                    onSpeak={handleSpeak}
+                  />
+                ))}
+                {liveMessage && (
+                  <MessageBubble
+                    message={liveMessage}
+                    contextWindow={settings.contextWindow}
+                    streaming
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        </main>
+
+        {/* composer */}
+        <div className="sticky bottom-0 bg-gradient-to-t from-[#0b0e14] via-[#0b0e14]/95 to-transparent pt-2">
+          <Composer
+            onSend={handleSend}
+            disabled={!settings.model || streaming}
+            streaming={streaming}
+            onStop={handleStop}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function cnContainer(maxWidth: string) {
+  return `mx-auto w-full ${maxWidth} px-4`
+}
+
+function EmptyState({ model }: { model: string }) {
+  return (
+    <div className="flex min-h-[55vh] flex-col items-center justify-center text-center">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-blue/25 to-brand-purple/25 border border-white/10">
+        <Sparkles size={26} className="text-brand-purple" />
+      </div>
+      <h1 className="text-2xl font-semibold text-white/90">How can I help you today?</h1>
+      <p className="mt-2 max-w-md text-sm text-white/45">
+        {model
+          ? `Chatting with ${model}. Enable web search or deep research in settings for up-to-date answers.`
+          : 'Select a model in settings to get started.'}
+      </p>
+    </div>
+  )
+}
