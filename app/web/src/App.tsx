@@ -947,7 +947,7 @@ export default function App() {
     return v
   }, [settings.enableVertex])
 
-  const maxWidth = settings.chatLayout === 'compact' ? 'max-w-3xl' : 'max-w-4xl'
+  const maxWidth = settings.chatLayout === 'compact' ? 'max-w-3xl' : 'max-w-none'
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -1111,7 +1111,8 @@ export default function App() {
 }
 
 function cnContainer(maxWidth: string) {
-  return `mx-auto w-full ${maxWidth} px-4`
+  const pad = maxWidth === 'max-w-none' ? 'px-6 lg:px-10' : 'px-4'
+  return `mx-auto w-full ${maxWidth} ${pad}`
 }
 
 function EmptyState({ model }: { model: string }) {
