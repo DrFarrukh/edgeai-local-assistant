@@ -153,6 +153,36 @@ def _make_plan(text: str, *, web_search: bool, deep_research: bool, has_docs: bo
 
 
 _MATH_EQ_RE = re.compile(r"[a-zA-Z0-9\t \^\*\+\-/\(\)\.]+=[a-zA-Z0-9\t \^\*\+\-/\(\)\.]+")
+
+
+def _user_wants_code(text: str) -> bool:
+    return bool(re.search(r"\b(?:code|script|snippet|python|program|source|show .*code|give me .*code)\b", (text or "").lower()))
+
+
+_CODE_FENCE_RE = re.compile(r"```[\s\S]*?```", re.MULTILINE)
+
+
+def _strip_code(text: str) -> str:
+    """Remove fenced code blocks and stray code-like lines from a reply."""
+    if not text:
+        return text
+    # Fenced blocks -> a short note.
+    stripped = _CODE_FENCE_RE.sub("\n_(code hidden — ask if you want to see it)_\n", text)
+    out_lines = []
+    for line in stripped.split("\n"):
+        s = line.strip()
+        # Heuristic code lines: assignments/imports/plot calls/calls with ()=
+        if (
+            re.match(r"^(import |from \w+ import |def |class |for .* in .*:|while .*:|if .*:\s*$)", s)
+            or re.match(r"^[a-zA-Z_]\w*\s*=\s*[^=]", s)
+            or re.match(r"^(plt|np|fig|ax|sympy|sp|math)\.", s)
+            or re.match(r"^(fig|ax|plt|np|sp)\b", s)
+        ):
+            continue
+        out_lines.append(line)
+    res = "\n".join(out_lines)
+    res = re.sub(r"\n{3,}", "\n\n", res).strip()
+    return res or text
 _MATH_FN_RE = re.compile(r"\b(?:y|f\(x\))\s*=\s*([a-zA-Z0-9\t \^\*\+\-/\(\)\.]+)")
 
 
@@ -873,7 +903,7 @@ async def chat(request: ChatRequest):
                 system_prompt = f"{system_prompt or ''}{deep_note}".strip()
             elif request.web_search:
                 tools = [WEB_SEARCH_TOOL, IMAGE_SEARCH_TOOL, PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL, *UTIL_TOOLS]
-                max_rounds = 3
+                max_rounds = 6
                 image_note = (
                     "\n\nIMAGES: When a concrete picture would genuinely help (a city skyline, landmark, "
                     "product, map, or object), call `image_search` with a short visual phrase. Use it sparingly "
@@ -884,7 +914,7 @@ async def chat(request: ChatRequest):
             else:
                 # Even without web search, local models may plot/compute math.
                 tools = [PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL, *UTIL_TOOLS]
-                max_rounds = 3
+                max_rounds = 6
 
             # Concise guidance for math.
             system_prompt = (
@@ -895,7 +925,8 @@ async def chat(request: ChatRequest):
                 "multi-step arithmetic mentally; small models get it wrong. Trust the tool output "
                 "over your own working and present it."
                 "\n- Use `plot` (or matplotlib in `run_code`; the figure is shown automatically) when "
-                "the user asks to plot/visualize/shade/graph. NEVER say you cannot run code or draw plots."
+                "the user asks to plot/visualize/shade/graph. Even if the user asks to \"write a Python script\", "
+                "still execute it via `run_code` so the figure is rendered. NEVER say you cannot run code or draw plots."
                 "\n- Use `calculate` for arithmetic, `datetime` for dates/'today'/'days until', and "
                 "`convert` for units — never guess numbers or dates."
                 "\n- Present math results as LaTeX with $...$ or $$...$$. "
@@ -988,7 +1019,7 @@ async def chat(request: ChatRequest):
                 if tools and round_idx < max_rounds - 1:
                     stream_kwargs["tools"] = tools
 
-                buffered: list[str] = []
+                done_chunk = None
                 _stream = ollama.chat_stream(**stream_kwargs)
                 async for chunk in _stream:
                     msg = chunk.get("message") or {}
@@ -996,22 +1027,49 @@ async def chat(request: ChatRequest):
                         assistant_content += msg["content"]
                     if msg.get("tool_calls"):
                         pending_tool_calls.extend(msg["tool_calls"])
-                    # Hold the final `done` marker if we still need to execute tool calls.
-                    if chunk.get("done") and pending_tool_calls and round_idx < max_rounds - 1:
+                    # Hold the final `done` marker until we know whether this round
+                    # is final (and after any post-processing / fallback plot).
+                    if chunk.get("done"):
+                        done_chunk = chunk
                         continue
                     # Buffer content chunks; only stream them if this round turns
                     # out to be the final answer (avoids duplicated preamble when
                     # the model then makes a tool call and restates itself).
                     if msg.get("content"):
-                        buffered.append(json.dumps(chunk) + "\n")
                         continue
                     yield json.dumps(chunk) + "\n"
 
                 made_tool_calls = bool(pending_tool_calls) and round_idx < max_rounds - 1
                 if not made_tool_calls:
-                    # Final answer: flush the buffered prose now.
-                    for line in buffered:
-                        yield line
+                    # Final answer: clean it (drop code dumps unless the user asked
+                    # for code) and stream as one chunk.
+                    final_text = assistant_content
+                    if not _user_wants_code(last_user_message):
+                        final_text = _strip_code(final_text)
+                    yield json.dumps({"message": {"role": "assistant", "content": final_text}, "done": False}) + "\n"
+                    # Fallback: if the user asked for a plot and the model wrote a
+                    # matplotlib script in its answer without calling run_code, run it.
+                    if not plot_done and re.search(r"\b(plot|graph|visuali[sz]e|shade|draw|chart)\b", (last_user_message or "").lower()):
+                        for m in re.finditer(r"```(?:python|py)?\s*\n([\s\S]*?)```", assistant_content):
+                            code_block = m.group(1).strip()
+                            if re.search(r"\b(matplotlib|plt\.)", code_block):
+                                try:
+                                    res = await asyncio.to_thread(run_python, code_block)
+                                    if res.get("plot"):
+                                        plot_done = True
+                                        yield json.dumps({
+                                            "search_images": [{
+                                                "url": "data:image/png;base64," + res["plot"],
+                                                "alt": "Generated plot",
+                                                "source": "",
+                                                "credit": "matplotlib",
+                                            }]
+                                        }) + "\n"
+                                        break
+                                except Exception as exc:
+                                    logger.warning("Fallback matplotlib execution failed: %s", exc)
+                    if done_chunk is not None:
+                        yield json.dumps(done_chunk) + "\n"
                 else:
                     # This round only called tools; drop its preamble prose.
                     assistant_content = ""
@@ -1198,6 +1256,7 @@ async def chat(request: ChatRequest):
                                 yield json.dumps({"math": {"latex": latex, "plain": res.get("output") or ""}}) + "\n"
                             # If the code drew a figure, show it as an image.
                             if res.get("plot"):
+                                plot_done = True
                                 yield json.dumps({
                                     "search_images": [{
                                         "url": "data:image/png;base64," + res["plot"],

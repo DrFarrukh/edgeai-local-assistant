@@ -1,10 +1,13 @@
 """Small asynchronous client for Ollama's native HTTP API."""
 
 import json
+import logging
 import os
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 OLLAMA_URL = "http://localhost:11434"
 
@@ -120,6 +123,11 @@ class OllamaClient:
         }
         if tools:
             payload["tools"] = tools
+        logger.info(
+            "chat_stream model=%s num_ctx=%s keep_alive=%s think=%s tools=%d msgs=%d",
+            model, payload["options"].get("num_ctx"), payload.get("keep_alive"),
+            think, len(tools or []), len(messages),
+        )
 
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as response:

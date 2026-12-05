@@ -282,7 +282,7 @@ export default function App() {
       .slice(0, 5)
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
       .join('\n')
-    summarizeTitle(settings.model, transcript).then((title) => {
+    summarizeTitle(settings.model, transcript, settings.contextWindow).then((title) => {
       if (!title) return
       setConversations((prev) => {
         const next = prev.map((c) =>

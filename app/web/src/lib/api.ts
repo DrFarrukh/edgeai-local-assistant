@@ -2,6 +2,7 @@ import type {
   CapabilitiesResponse,
   ChatChunk,
   ChatRequest,
+  ContextWindow,
   ModelsResponse,
   SpeechProvider,
   SpeechStreamItem,
@@ -67,7 +68,7 @@ export async function unloadAllModels(): Promise<string[]> {
  * Ask the model for a short conversation title from a snippet of the chat.
  * Returns a trimmed single-line title or '' on failure.
  */
-export async function summarizeTitle(model: string, transcript: string): Promise<string> {
+export async function summarizeTitle(model: string, transcript: string, contextWindow: number | string = 32768): Promise<string> {
   const req = {
     model,
     messages: [
@@ -81,7 +82,7 @@ export async function summarizeTitle(model: string, transcript: string): Promise
       },
     ],
     temperature: 0.2,
-    context_window: 4096 as const,
+    context_window: contextWindow as ContextWindow,
     think: false,
     web_search: false,
     deep_research: false,
