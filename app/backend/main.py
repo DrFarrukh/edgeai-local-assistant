@@ -936,8 +936,9 @@ async def chat(request: ChatRequest):
                 "script in a fenced ```python code block in your final answer (in addition to executing it with `run_code`); "
                 "otherwise, do NOT paste code/scripts."
                 "\n- VERIFIED RESULTS ARE FINAL: once a tool returns a numeric/LaTeX result, copy it "
-                "verbatim into your answer. If you later fix a plot, change ONLY the figure — never "
-                "re-derive or alter the verified number (even if a figure review flags an issue)."
+                "verbatim into your answer. If `run_code` returns an error, you MUST fix the code and "
+                "re-run it — NEVER fabricate, estimate, or assume outputs from a failed run. If you later "
+                "fix a plot, change ONLY the figure — never re-derive or alter the verified number (even if a figure review flags an issue)."
             ).strip()
 
             fetched_urls: set[str] = set()
@@ -1319,7 +1320,10 @@ async def chat(request: ChatRequest):
                             if res.get("output"):
                                 parts.append("Output:\n" + res["output"])
                             if res.get("error"):
-                                parts.append("Error: " + res["error"])
+                                parts.append(
+                                    "Error: " + res["error"]
+                                    + "\nYou MUST fix this error and call `run_code` again. NEVER fabricate or assume outputs from a failed run."
+                                )
                             tool_text = "\n".join(parts) or "Code produced no output."
                             logger.info("run_code ok=%s err=%s out=%s", res.get("ok"), res.get("error"), (res.get("output") or "")[:200])
                         except Exception as e:
