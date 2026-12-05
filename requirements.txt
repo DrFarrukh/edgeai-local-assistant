@@ -6,3 +6,6 @@ ddgs
 pydantic
 pytest
 pytest-asyncio
+plotly
+sympy
+numpy

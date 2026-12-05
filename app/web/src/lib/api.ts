@@ -78,7 +78,7 @@ export async function summarizeTitle(model: string, transcript: string): Promise
       {
         role: 'user' as const,
         content:
-          'Summarize this chat in a concise title of at most 6 words. ' +
+          'Summarize this chat in a title of at most 3 words. ' +
           'Reply with ONLY the title, no quotes or punctuation at the end.\n\n' +
           transcript.slice(0, 2000),
         images: [],
@@ -91,14 +91,20 @@ export async function summarizeTitle(model: string, transcript: string): Promise
     deep_research: false,
     search_provider: 'ddg' as const,
     tavily_api_key: null,
-    system_prompt: 'You generate short, descriptive chat titles.',
+    system_prompt: 'You generate very short chat titles of at most 3 words.',
   }
   try {
     let text = ''
     await streamChat(req, (chunk) => {
       if ('message' in chunk && chunk.message.content) text += chunk.message.content
     })
-    return text.replace(/["'`\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+    const cleaned = text
+      .replace(/["'`\n]/g, ' ')
+      .replace(/[.;:,]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    // Hard cap at 3 words regardless of what the model returned.
+    return cleaned.split(' ').filter(Boolean).slice(0, 3).join(' ').slice(0, 60)
   } catch {
     return ''
   }

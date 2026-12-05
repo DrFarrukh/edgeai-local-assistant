@@ -89,6 +89,17 @@ export interface WeatherData {
 export interface WeatherChunk {
   weather: WeatherData
 }
+export interface PlotChunk {
+  // A Plotly figure spec (data + layout) produced by the backend.
+  plot: { data: unknown[]; layout?: Record<string, unknown> }
+}
+export interface MathResult {
+  latex: string[]
+  plain?: string
+}
+export interface MathChunk {
+  math: MathResult
+}
 export interface SearchErrorChunk {
   search_error: string
 }
@@ -116,6 +127,8 @@ export type ChatChunk =
   | SearchResultsChunk
   | SearchImagesChunk
   | WeatherChunk
+  | PlotChunk
+  | MathChunk
   | SearchErrorChunk
   | ErrorChunk
   | MessageChunk

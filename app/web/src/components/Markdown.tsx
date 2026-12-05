@@ -1,7 +1,10 @@
 import { useMemo, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
 import rehypeHighlight from 'rehype-highlight'
+import 'katex/dist/katex.min.css'
 import type { ImageResult } from '../lib/types'
 
 const mdComponents = {
@@ -10,7 +13,11 @@ const mdComponents = {
 
 function MdChunk({ text }: { text: string }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={mdComponents}>
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, remarkMath]}
+      rehypePlugins={[rehypeKatex, rehypeHighlight]}
+      components={mdComponents}
+    >
       {text}
     </ReactMarkdown>
   )

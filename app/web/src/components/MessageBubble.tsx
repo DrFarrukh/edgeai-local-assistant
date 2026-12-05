@@ -2,8 +2,9 @@ import { Volume2, Loader2, AudioLines, Globe } from 'lucide-react'
 import { Markdown } from './Markdown'
 import { ThinkingPanel } from './ThinkingPanel'
 import { WeatherCard } from './WeatherCard'
+import { PlotCard, type PlotFigure } from './PlotCard'
 import { base64ToDataUrl, formatStats } from '../lib/utils'
-import type { GenerationStats, ImageResult, Source, WeatherData } from '../lib/types'
+import type { GenerationStats, ImageResult, Source, WeatherData, MathResult } from '../lib/types'
 
 export interface UIMessage {
   id: string
@@ -18,6 +19,8 @@ export interface UIMessage {
   sources?: Source[]
   images?: ImageResult[]
   weather?: WeatherData
+  plot?: PlotFigure
+  math?: MathResult
   stats?: GenerationStats
   // TTS audio (blob URL) generated on demand
   audioUrl?: string
@@ -100,6 +103,13 @@ export function MessageBubble({
       )}
 
       {message.weather && <WeatherCard data={message.weather} />}
+      {message.plot && <PlotCard figure={message.plot} />}
+      {message.math && message.math.latex.length > 0 && (
+        <div className="my-3 rounded-2xl border border-line bg-surface2 px-4 py-3">
+          <div className="mb-1 text-[0.75rem] font-semibold uppercase tracking-wide text-faint">Result</div>
+          <Markdown>{message.math.latex.map((l) => `$$${l}$$`).join('\n\n')}</Markdown>
+        </div>
+      )}
 
       {message.content ? (
         <Markdown streaming={streaming} images={message.images}>

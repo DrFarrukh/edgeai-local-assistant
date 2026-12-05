@@ -50,5 +50,7 @@ export function saveCurrentId(id: string | null) {
 export function titleFromMessages(messages: UIMessage[]): string {
   const firstUser = messages.find((m) => m.role === 'user' && m.content.trim())
   const text = firstUser?.content.trim() || 'New chat'
-  return text.length > 60 ? text.slice(0, 60) + '…' : text
+  // Keep the provisional title short (≤3 words).
+  const short = text.split(/\s+/).slice(0, 3).join(' ')
+  return short.length > 60 ? short.slice(0, 60) + '…' : short
 }

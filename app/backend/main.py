@@ -13,6 +13,9 @@ from .ollama_client import OllamaClient
 from .search_client import fetch_page, search_in_page, search_web
 from .image_search import search_images
 from .weather import get_weather
+from .plotter import render_plot
+from .math_tool import solve_math
+from .pysandbox import run_python
 from .stt_client import transcribe_audio
 from .tts_client import clean_text_for_speech, synthesize_kokoro_tts, synthesize_vertex_tts
 import httpx
@@ -53,6 +56,90 @@ def _image_query(text: str) -> str:
     words = q.split()
     q = " ".join(words[:6]) if words else text.strip()[:40]
     return q or text.strip()[:40]
+
+
+# Tokens that indicate the user is actually asking for pictures.
+_IMAGE_INTENT_RE = re.compile(
+    r"\b(?:image|images|picture|pictures|photo|photos|photograph|pic|pics|show|see|visual|"
+    r"what does|what do|look like|draw|drawing)\b",
+    re.IGNORECASE,
+)
+_GREETING_RE = re.compile(r"^\s*(?:h[ie]|hello|hey|yo|sup|ok|okay|yes|no|thanks?|thx|test|n|y|k)\b", re.IGNORECASE)
+
+
+def _looks_like_image_subject(query: str) -> bool:
+    q = (query or "").strip().lower()
+    if len(q) < 3 or not re.search(r"[a-z]{2,}", q):
+        return False
+    if _GREETING_RE.match(q):
+        return False
+    abstract = {
+        "hi", "hello", "hey", "thanks", "thank you", "ok", "okay", "yes", "no",
+        "why", "how", "what", "who", "when", "where", "help", "maybe", "sure",
+        "love", "sad", "happy", "test", "you", "me", "it", "this", "that",
+    }
+    words = [w for w in re.findall(r"[a-z]+", q) if w not in abstract]
+    return len(words) >= 1 and sum(len(w) for w in words) >= 3
+
+
+def _is_visual_query(text: str, image_query: str) -> bool:
+    """Decide whether pulling web photos makes sense for this message.
+
+    Avoids surfacing random images for greetings, single letters, or short
+    non-visual chatter. A concrete image query (>=1 meaningful word) plus either
+    an explicit image intent, a specific noun phrase, or a "what is X" question
+    qualifies.
+    """
+    t = (text or "").strip()
+    if len(t) < 3:
+        return False
+    if _GREETING_RE.match(t) and not _IMAGE_INTENT_RE.search(t):
+        return False
+    iq = (image_query or "").strip()
+    # Need at least one real word in the cleaned query.
+    if len(iq) < 3 or not re.search(r"[A-Za-z]{2,}", iq):
+        return False
+    # Explicit image request, or a specific subject (2+ words), or "what is/are X".
+    if _IMAGE_INTENT_RE.search(t):
+        return True
+    if len(iq.split()) >= 2:
+        return True
+    if re.search(r"\b(?:what|who|which)\s+(?:is|are|was|were)\b", t, re.IGNORECASE):
+        return True
+    return False
+
+
+_MATH_EQ_RE = re.compile(r"[a-zA-Z0-9\t \^\*\+\-/\(\)\.]+=[a-zA-Z0-9\t \^\*\+\-/\(\)\.]+")
+_MATH_FN_RE = re.compile(r"\b(?:y|f\(x\))\s*=\s*([a-zA-Z0-9\t \^\*\+\-/\(\)\.]+)")
+
+
+def _extract_math_plot(text: str) -> dict | None:
+    """If the message holds an equation/function, build a plot request for it.
+
+    Only fires for real math (an equation with variables, or y=f(x)); never for
+    plain prose. Used as a fallback when the model didn't call the plot tool.
+    """
+    t = (text or "").strip()
+    if not t or len(t) > 300:
+        return None
+    eq = _MATH_EQ_RE.search(t)
+    if eq:
+        cand = eq.group(0).strip()
+        if re.search(r"[xy]", cand):
+            span = 10.0
+            m = re.search(r"=\s*([0-9]+(?:\.[0-9]+)?)", cand)
+            if m:
+                try:
+                    span = max(6.0, float(m.group(1)) ** 0.5 * 1.25)
+                except Exception:
+                    span = 10.0
+            return {"kind": "implicit", "expr": cand, "xmin": -span, "xmax": span, "title": cand}
+    fm = _MATH_FN_RE.search(t)
+    if fm:
+        rhs = fm.group(1).strip()
+        if "x" in rhs:
+            return {"kind": "function", "expr": rhs, "xmin": -10, "xmax": 10, "title": f"y = {rhs}"}
+    return None
 
 
 def _pick_best_images(candidates: list[dict], query: str, limit: int = 4) -> list[dict]:
@@ -365,6 +452,74 @@ IMAGE_SEARCH_TOOL = {
     },
 }
 
+PLOT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "plot",
+        "description": (
+            "Render a math graph to show the user. Use for equations, functions, "
+            "or geometry where a picture helps. Pass a math EXPRESSION (NOT code); "
+            "'^' means power. Example: kind='implicit', expr='x^2 + y^2 = 100'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["function", "implicit", "parametric"],
+                },
+                "expr": {"type": "string", "description": "e.g. 'sin(x)' or 'x^2 + y^2 = 100'"},
+                "xexpr": {"type": "string", "description": "parametric x(t), e.g. 'cos(t)'"},
+                "yexpr": {"type": "string", "description": "parametric y(t), e.g. 'sin(t)'"},
+                "xmin": {"type": "number"},
+                "xmax": {"type": "number"},
+                "title": {"type": "string"},
+            },
+            "required": ["kind", "expr"],
+        },
+    },
+}
+
+SOLVE_MATH_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "solve_math",
+        "description": (
+            "Compute exact math (sympy) and return the result as LaTeX. Use this "
+            "instead of doing algebra in your head. Pass a math expression, not code."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "enum": ["solve", "simplify", "factor", "expand", "derivative", "integral", "eval"],
+                },
+                "expr": {"type": "string", "description": "e.g. 'x^2 - 4 = 0' or 'atan(x)'"},
+                "var": {"type": "string", "description": "variable to solve/differentiate w.r.t. (x, y, t)"},
+            },
+            "required": ["op", "expr"],
+        },
+    },
+}
+
+RUN_CODE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "run_code",
+        "description": (
+            "Run a short Python snippet (sympy/numpy available) in a sandbox and return "
+            "its printed output and any LaTeX from `__result__`. Use for computations that "
+            "solve_math can't express. Keep it small; no network/file access."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"code": {"type": "string"}},
+            "required": ["code"],
+        },
+    },
+}
+
 
 async def _run_search(
     query: str,
@@ -562,7 +717,7 @@ async def chat(request: ChatRequest):
                 )
                 system_prompt = f"{system_prompt or ''}{deep_note}".strip()
             elif request.web_search:
-                tools = [WEB_SEARCH_TOOL, IMAGE_SEARCH_TOOL]
+                tools = [WEB_SEARCH_TOOL, IMAGE_SEARCH_TOOL, PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL]
                 max_rounds = 3
                 image_note = (
                     "\n\nIMAGES: When a concrete picture would genuinely help (a city skyline, landmark, "
@@ -572,55 +727,24 @@ async def chat(request: ChatRequest):
                 )
                 system_prompt = f"{system_prompt or ''}{image_note}".strip()
             else:
-                tools = None
-                max_rounds = 1
+                # Even without web search, local models may plot/compute math.
+                tools = [PLOT_TOOL, SOLVE_MATH_TOOL, RUN_CODE_TOOL]
+                max_rounds = 3
+
+            # Concise guidance for math.
+            system_prompt = (
+                (system_prompt or "").rstrip()
+                + "\n\nMATH: Do NOT do algebra in your head. Use `solve_math` (solve, derivative, "
+                "integral, simplify) or `run_code` (small sympy/numpy snippet) to compute exact "
+                "results, and `plot` for graphs. Present results as LaTeX with $...$ or $$...$$. "
+                "Do not fetch images or draw ASCII art for math."
+            ).strip()
 
             fetched_urls: set[str] = set()
             seen_image_urls: set[str] = set()
-            # Weather: if the user asks about weather, fetch a live forecast and
-            # stream it as a rich card (keyless met.no, same source as GNOME).
-            weather_place = _detect_weather(last_user_message)
-            weather_summary = None
-            if weather_place:
-                try:
-                    w = await get_weather(weather_place)
-                    if w:
-                        yield json.dumps({"weather": w}) + "\n"
-                        # Give the model the same facts so its prose agrees.
-                        weather_summary = (
-                            f"Weather now in {w['place']}: {w['temp']}°C, {w['condition'].lower()}, "
-                            f"high {w['high']}°C, low {w['low']}°C, humidity {w['humidity']}%, "
-                            f"wind {w['wind']} km/h. Use these exact figures."
-                        )
-                        loop_messages.append({"role": "system", "content": weather_summary})
-                except Exception as exc:  # pragma: no cover - network dependent
-                    logger.warning("Weather fetch failed for %r: %s", weather_place, exc)
-            # When web search is on, always try to pull a few illustrative images
-            # When web search is on, pull a few illustrative PHOTOS for the
-            # user's question up front (Gemini-style row) — independent of whether
-            # the model calls web_search/image_search.
-            if request.web_search and last_user_message.strip():
-                try:
-                    img_query = _image_query(last_user_message)
-                    found = await search_images(img_query, max_results=8)
-                    found = [im for im in found if im.get("url")]
-                    picks = _pick_best_images(found, img_query, limit=5)
-                    if picks:
-                        for im in picks:
-                            seen_image_urls.add(im["url"])
-                        yield json.dumps({"search_images": picks}) + "\n"
-                        # Let the model know which pictures are shown (text only,
-                        # no image tokens) so it can reference them naturally.
-                        alts = "; ".join(im.get("alt") or img_query for im in picks[:3])
-                        loop_messages.append({
-                            "role": "system",
-                            "content": (
-                                f"{len(picks)} illustrative photos are shown to the user with this reply: "
-                                f"{alts}. You may refer to them briefly."
-                            ),
-                        })
-                except Exception as exc:  # pragma: no cover - network dependent
-                    logger.warning("Upfront image search failed: %s", exc)
+            weather_done = False
+            images_done = False
+            plot_done = False
             for round_idx in range(max_rounds):
                 pending_tool_calls = []
                 assistant_content = ""
@@ -685,17 +809,6 @@ async def chat(request: ChatRequest):
                                 f"[{i}] {r['title']}\nURL: {r['url']}\n{r['snippet']}"
                                 for i, r in enumerate(results, start=1)
                             ) or "No web results found."
-                            # Web search always pulls illustrative images for the query
-                            # (independent of whether the model calls image_search).
-                            try:
-                                found = await search_images(query, max_results=3)
-                                fresh = [im for im in found if im.get("url") and im["url"] not in seen_image_urls]
-                                if fresh:
-                                    for im in fresh:
-                                        seen_image_urls.add(im["url"])
-                                    yield json.dumps({"search_images": fresh}) + "\n"
-                            except Exception as exc:  # pragma: no cover - network dependent
-                                logger.warning("Image search during web_search failed: %s", exc)
                             if request.deep_research and results:
                                 excerpts, fetched_urls, images = await _autofetch_top_results(
                                     results,
@@ -768,10 +881,22 @@ async def chat(request: ChatRequest):
                         query = str(args.get("query") or "").strip()
                         if not query:
                             continue
+                        # Guard: skip greetings / non-visual queries so "hi" never
+                        # pulls random photos, even if the model asks for them.
+                        if not _looks_like_image_subject(query):
+                            loop_messages.append({
+                                "role": "tool",
+                                "content": "No image needed for this message; answer without images.",
+                            })
+                            continue
                         try:
-                            yield json.dumps({"search_status": f"Finding an image for: {query}"}) + "\n"
-                            imgs = await search_images(query, max_results=2)
+                            yield json.dumps({"search_status": f"Finding images for: {query}"}) + "\n"
+                            raw = await search_images(query, max_results=8)
+                            imgs = _pick_best_images([i for i in raw if i.get("url")], query, limit=5)
                             if imgs:
+                                images_done = True
+                                for im in imgs:
+                                    seen_image_urls.add(im["url"])
                                 yield json.dumps({"search_images": imgs}) + "\n"
                                 tool_text = "Found images shown inline: " + ", ".join(
                                     f"{i.get('alt', '')} ({i.get('source', '')})" for i in imgs
@@ -781,6 +906,95 @@ async def chat(request: ChatRequest):
                         except Exception as e:
                             tool_text = f"Image search failed: {e}"
                         loop_messages.append({"role": "tool", "content": tool_text})
+
+                    elif fn_name == "plot":
+                        try:
+                            yield json.dumps({"search_status": "Drawing the graph…"}) + "\n"
+                            fig = render_plot(args if isinstance(args, dict) else {})
+                            if fig:
+                                plot_done = True
+                                yield json.dumps({"plot": fig}) + "\n"
+                                tool_text = (
+                                    "A graph is shown to the user with this reply. Refer to it briefly; "
+                                    "do not paste the code or draw ASCII art."
+                                )
+                            else:
+                                tool_text = "Could not plot that expression; describe it in words instead."
+                        except Exception as e:
+                            tool_text = f"Plot failed: {e}"
+                        loop_messages.append({"role": "tool", "content": tool_text})
+
+                    elif fn_name == "solve_math":
+                        try:
+                            res = solve_math(
+                                str(args.get("op") or "solve"),
+                                str(args.get("expr") or ""),
+                                var=str(args.get("var") or "x"),
+                            )
+                            if res and res.get("latex"):
+                                yield json.dumps({"math": res}) + "\n"
+                                tool_text = (
+                                    "Exact result (LaTeX): " + "; ".join(res["latex"]) +
+                                    ". Use these exact values; do not recompute by hand."
+                                )
+                            else:
+                                tool_text = "Could not compute that; try rephrasing the expression."
+                        except Exception as e:
+                            tool_text = f"solve_math failed: {e}"
+                        loop_messages.append({"role": "tool", "content": tool_text})
+
+                    elif fn_name == "run_code":
+                        try:
+                            yield json.dumps({"search_status": "Running code…"}) + "\n"
+                            res = run_python(str(args.get("code") or ""))
+                            latex = res.get("latex") or []
+                            if latex:
+                                yield json.dumps({"math": {"latex": latex, "plain": res.get("output") or ""}}) + "\n"
+                            parts = []
+                            if latex:
+                                parts.append("LaTeX result: " + "; ".join(latex))
+                            if res.get("output"):
+                                parts.append("Output:\n" + res["output"])
+                            if res.get("error"):
+                                parts.append("Error: " + res["error"])
+                            tool_text = "\n".join(parts) or "Code produced no output."
+                        except Exception as e:
+                            tool_text = f"run_code failed: {e}"
+                        loop_messages.append({"role": "tool", "content": tool_text})
+
+                    elif fn_name == "get_weather":
+                        place = str(args.get("place") or args.get("location") or "").strip()
+                        if not place:
+                            continue
+                        try:
+                            yield json.dumps({"search_status": f"Checking weather for: {place}"}) + "\n"
+                            w = await get_weather(place)
+                            if w:
+                                weather_done = True
+                                yield json.dumps({"weather": w}) + "\n"
+                                tool_text = (
+                                    f"Weather now in {w['place']}: {w['temp']}°C, {w['condition'].lower()}, "
+                                    f"high {w['high']}°C, low {w['low']}°C, humidity {w['humidity']}%, "
+                                    f"wind {w['wind']} km/h. A forecast card is shown to the user; use these exact figures."
+                                )
+                            else:
+                                tool_text = f"Could not find weather for '{place}'."
+                        except Exception as e:
+                            tool_text = f"Weather lookup failed: {e}"
+                        loop_messages.append({"role": "tool", "content": tool_text})
+
+            # Deterministic math fallback: if the model didn't plot but the user
+            # message contains an equation/function, render it ourselves. This
+            # makes math visuals work even with weaker local models.
+            if not is_cloud and not plot_done:
+                try:
+                    math_req = _extract_math_plot(last_user_message)
+                    if math_req:
+                        fig = render_plot(math_req)
+                        if fig:
+                            yield json.dumps({"plot": fig}) + "\n"
+                except Exception as exc:  # pragma: no cover - network/render dependent
+                    logger.warning("Math fallback plot failed: %s", exc)
         except Exception as e:
             # Once headers are sent the HTTP status cannot change; report stream errors as data.
             yield json.dumps({"error": f"Ollama chat failed: {e}"}) + "\n"

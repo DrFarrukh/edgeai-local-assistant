@@ -34,7 +34,9 @@ import type {
   SearchProvider,
   Source,
   WeatherData,
+  MathResult,
 } from './lib/types'
+import type { PlotFigure } from './components/PlotCard'
 import {
   fileToBase64,
   popCompleteSentences,
@@ -171,6 +173,8 @@ export default function App() {
   const [liveContent, setLiveContent] = useState('')
   const [liveImages, setLiveImages] = useState<ImageResult[]>([])
   const [liveWeather, setLiveWeather] = useState<WeatherData | null>(null)
+  const [livePlot, setLivePlot] = useState<PlotFigure | null>(null)
+  const [liveMath, setLiveMath] = useState<MathResult | null>(null)
   const [lastCtxUsed, setLastCtxUsed] = useState(0)
 
   // ---- Chat history (persisted locally) ----
@@ -217,6 +221,8 @@ export default function App() {
       setLiveSteps([])
       setLiveImages([])
       setLiveWeather(null)
+      setLivePlot(null)
+      setLiveMath(null)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -403,6 +409,8 @@ export default function App() {
   // Track the message whose Listen audio is currently showing, so we can clear
   // its "speaking" spinner if the user stops via the floating control.
   const listenMsgRef = useRef<string | null>(null)
+  // Monotonic id for the latest Listen request; older in-flight ones bail out.
+  const speakReqRef = useRef(0)
 
   const playTtsChunk = useCallback((b64: string) => {
     // Add a short pause after each chunk so sentences/table rows have a
@@ -420,10 +428,13 @@ export default function App() {
 
   // Stop whatever is currently speaking (floating control / Stop button).
   const stopSpeaking = useCallback(() => {
+    // Invalidate any in-flight Listen synthesis so it won't start playing.
+    speakReqRef.current++
     ttsPlayerRef.current?.stop()
     if (listenAudioRef.current) {
       listenAudioRef.current.pause()
-      listenAudioRef.current.currentTime = 0
+      listenAudioRef.current.onended = null
+      listenAudioRef.current = null
     }
     const msgId = listenMsgRef.current
     if (msgId) {
@@ -567,6 +578,8 @@ export default function App() {
       setLiveContent('')
       setLiveImages([])
       setLiveWeather(null)
+      setLivePlot(null)
+      setLiveMath(null)
       setSidebarOpen(false)
 
       // Start streaming TTS if enabled.
@@ -596,6 +609,8 @@ export default function App() {
       let sources: Source[] = []
       let images: ImageResult[] = []
       let weather: WeatherData | undefined
+      let plot: PlotFigure | undefined
+      let mathResult: MathResult | undefined
       let stats: GenerationStats | undefined
       let thinkStart = 0
       let thinkEnd = 0
@@ -627,6 +642,12 @@ export default function App() {
             } else if ('weather' in chunk) {
               weather = chunk.weather
               setLiveWeather(chunk.weather)
+            } else if ('plot' in chunk) {
+              plot = chunk.plot as PlotFigure
+              setLivePlot(chunk.plot as PlotFigure)
+            } else if ('math' in chunk) {
+              mathResult = chunk.math
+              setLiveMath(chunk.math)
             } else if ('search_error' in chunk) {
               steps = [...steps, `⚠️ ${chunk.search_error}`]
               setLiveSteps(steps)
@@ -701,6 +722,8 @@ export default function App() {
           sources: sources.length ? sources : undefined,
           images: images.length ? images : undefined,
           weather: weather,
+          plot: plot,
+          math: mathResult,
           stats,
         }
         setMessages((prev) => [...prev, assistant])
@@ -709,6 +732,8 @@ export default function App() {
         setLiveThinking('')
         setLiveContent('')
         setLiveWeather(null)
+        setLivePlot(null)
+        setLiveMath(null)
         setLiveImages([])
         abortRef.current = null
       }
@@ -764,14 +789,18 @@ export default function App() {
   // blob URL for a replayable Streamlit-style audio bar.
   const handleSpeak = useCallback(
     async (messageId: string, text: string) => {
+      // Guard against double-clicks / overlapping Listen calls producing two
+      // audios: only the most recent request is allowed to play.
+      const reqId = ++speakReqRef.current
       setMessages((prev) =>
         prev.map((m) => (m.id === messageId ? { ...m, speaking: true, audioError: undefined } : m)),
       )
-      // Stop any auto-speak (streaming voice mode) so Listen never piggybacks
-      // on the streaming player — Listen is a one-shot, isolated playback.
+      // Stop any auto-speak (streaming voice mode) and any previous Listen audio.
       ttsPlayerRef.current?.stop()
       if (listenAudioRef.current) {
         listenAudioRef.current.pause()
+        listenAudioRef.current.onended = null
+        listenAudioRef.current.src = ''
         listenAudioRef.current = null
       }
       setTtsPaused(false)
@@ -779,6 +808,15 @@ export default function App() {
         // Synthesize the whole reply to a single blob and play it in its own
         // <audio> element (does not enter streaming/voice mode).
         const url = await synthesizeBlob(settings.ttsVoice, text)
+        // A newer Listen/Stop happened while we were synthesizing — drop this one.
+        if (reqId !== speakReqRef.current) return
+        // Another player may have started meanwhile; stop it before playing.
+        const prev = listenAudioRef.current as HTMLAudioElement | null
+        if (prev) {
+          prev.pause()
+          prev.onended = null
+          listenAudioRef.current = null
+        }
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? { ...m, audioUrl: url, speaking: false } : m)),
         )
@@ -796,6 +834,7 @@ export default function App() {
         // Show the floating play/pause/stop pill at the top-right for this playback.
         setSpeaking({ source: 'listen' })
       } catch {
+        if (reqId !== speakReqRef.current) return
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? { ...m, speaking: false, audioError: true } : m)),
         )
@@ -853,6 +892,8 @@ export default function App() {
     setLiveSteps([])
     setLiveImages([])
     setLiveWeather(null)
+    setLivePlot(null)
+    setLiveMath(null)
     setConversationUrl(null, 'push')
   }, [])
 
@@ -869,6 +910,8 @@ export default function App() {
     setLiveSteps([])
     setLiveImages([])
     setLiveWeather(null)
+    setLivePlot(null)
+    setLiveMath(null)
     setSidebarOpen(false)
     setConversationUrl(id, 'push')
   }, [])
@@ -941,6 +984,8 @@ export default function App() {
         steps: liveSteps,
         images: liveImages.length ? liveImages : undefined,
         weather: liveWeather ?? undefined,
+        plot: livePlot ?? undefined,
+        math: liveMath ?? undefined,
       }
     : null
 
