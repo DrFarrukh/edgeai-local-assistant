@@ -17,10 +17,10 @@ _VERTEX_TOKEN_TTL_SECONDS = 45 * 60
 _vertex_token_cache: Dict[str, object] = {"token": "", "expires_at": 0.0}
 
 
-def _search_ddg_sync(query: str) -> List[Dict[str, str]]:
+def _search_ddg_sync(query: str, max_results: int = 5) -> List[Dict[str, str]]:
     from ddgs import DDGS
 
-    results = DDGS(timeout=10).text(query, max_results=5)
+    results = DDGS(timeout=10).text(query, max_results=max_results)
     return [
         {
             "title": result.get("title", "Untitled result"),
@@ -32,14 +32,14 @@ def _search_ddg_sync(query: str) -> List[Dict[str, str]]:
     ]
 
 
-async def _search_tavily(query: str, api_key: str) -> List[Dict[str, str]]:
+async def _search_tavily(query: str, api_key: str, max_results: int = 5) -> List[Dict[str, str]]:
     async with httpx.AsyncClient(timeout=10) as client:
         response = await client.post(
             TAVILY_SEARCH_URL,
             json={
                 "api_key": api_key,
                 "query": query,
-                "max_results": 5,
+                "max_results": max_results,
                 "search_depth": "basic",
             },
         )
@@ -196,6 +196,7 @@ async def search_web(
     query: str,
     provider: str = "ddg",
     site: str | None = None,
+    max_results: int = 5,
 ) -> List[Dict[str, str]]:
     """Search the web using the selected provider ('ddg', 'tavily', or 'vertex') with DDG fallback."""
     if not query or not query.strip():
@@ -203,22 +204,27 @@ async def search_web(
     full_query = f"site:{site.strip()} {query.strip()}" if site and site.strip() else query.strip()
     chosen = (provider or "ddg").strip().lower()
 
+    ddg_args = (full_query,) if max_results == 5 else (full_query, max_results)
+    tavily_args = (full_query, tavily_key) if "tavily_key" in locals() else ()
+
     if chosen == "vertex":
         try:
             return await _search_vertex_ai(full_query)
         except Exception as exc:
             logger.warning("Vertex AI search failed, falling back to DuckDuckGo: %s", exc)
-            return await asyncio.to_thread(_search_ddg_sync, full_query)
+            return await asyncio.to_thread(_search_ddg_sync, *ddg_args)
 
     if chosen == "tavily":
         tavily_key = os.getenv("TAVILY_API_KEY", "").strip()
         if tavily_key:
             try:
-                return await _search_tavily(full_query, tavily_key)
+                if max_results == 5:
+                    return await _search_tavily(full_query, tavily_key)
+                return await _search_tavily(full_query, tavily_key, max_results)
             except Exception as exc:
                 logger.warning("Tavily search failed, falling back to DuckDuckGo: %s", exc)
 
-    return await asyncio.to_thread(_search_ddg_sync, full_query)
+    return await asyncio.to_thread(_search_ddg_sync, *ddg_args)
 
 
 def _extract_html_sync(html_text: str, base_url: str, max_chars: int) -> Dict[str, object]:

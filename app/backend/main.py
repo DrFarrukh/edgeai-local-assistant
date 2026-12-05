@@ -205,11 +205,11 @@ SEARCH_IN_PAGE_TOOL = {
 }
 
 
-async def _run_search(query: str, provider: str, site: str | None = None):
-    if provider == "ddg" and not site:
+async def _run_search(query: str, provider: str, site: str | None = None, max_results: int = 5):
+    if provider == "ddg" and not site and max_results == 5:
         return await search_web(query)
-    if site:
-        return await search_web(query, provider=provider, site=site)
+    if site or max_results != 5:
+        return await search_web(query, provider=provider, site=site, max_results=max_results)
     return await search_web(query, provider=provider)
 
 
@@ -291,9 +291,11 @@ async def chat(request: ChatRequest):
                 tools = [WEB_SEARCH_TOOL, FETCH_PAGE_TOOL, SEARCH_IN_PAGE_TOOL]
                 max_rounds = 6
                 deep_note = (
-                    "\n\nDeep Research mode is enabled: search thoroughly with web_search, "
-                    "open promising URLs with fetch_page or search_in_page to verify facts "
-                    "and numbers directly from the pages, and synthesize a well-cited answer."
+                    "\n\nDeep Research mode is enabled:\n"
+                    "1. Search with web_search to find real candidate URLs.\n"
+                    "2. Open at least 1-2 promising URLs using fetch_page or search_in_page to verify facts directly.\n"
+                    "3. NEVER guess or invent URLs—only pass exact URLs returned by web_search or listed in a fetched page.\n"
+                    "4. Only state facts, dates, and URLs you directly observed in tool outputs."
                 )
                 system_prompt = f"{system_prompt or ''}{deep_note}".strip()
             elif request.web_search:
@@ -354,7 +356,12 @@ async def chat(request: ChatRequest):
                         try:
                             label = f"Searching web for: {query}" + (f" (site:{site})" if site else "")
                             yield json.dumps({"search_status": label}) + "\n"
-                            results = await _run_search(query, request.search_provider, site=site)
+                            results = await _run_search(
+                                query,
+                                request.search_provider,
+                                site=site,
+                                max_results=8 if request.deep_research else 5,
+                            )
                             yield json.dumps({"search_results": results}) + "\n"
                             yield json.dumps({"search_status": f"Found {len(results)} web pages"}) + "\n"
                             tool_text = "\n".join(
@@ -379,8 +386,11 @@ async def chat(request: ChatRequest):
                             if links_text:
                                 tool_text += f"\n\nKey links on page:\n{links_text}"
                         except Exception as e:
-                            yield json.dumps({"search_error": f"Could not open page {url}: {e}"}) + "\n"
-                            tool_text = f"Failed to fetch {url}: {e}"
+                            yield json.dumps({"search_status": f"⚠️ Could not open {url}"}) + "\n"
+                            tool_text = (
+                                f"Failed to fetch {url}: {e}. "
+                                "Only fetch exact URLs returned by web_search or links from a fetched page."
+                            )
                         loop_messages.append({"role": "tool", "content": tool_text})
 
                     elif fn_name == "search_in_page":
@@ -400,8 +410,11 @@ async def chat(request: ChatRequest):
                                 else f"No matches for '{query}' on {url}."
                             )
                         except Exception as e:
-                            yield json.dumps({"search_error": f"In-page search failed on {url}: {e}"}) + "\n"
-                            tool_text = f"In-page search failed on {url}: {e}"
+                            yield json.dumps({"search_status": f"⚠️ In-page search failed on {url}"}) + "\n"
+                            tool_text = (
+                                f"In-page search failed on {url}: {e}. "
+                                "Only search exact URLs returned by web_search."
+                            )
                         loop_messages.append({"role": "tool", "content": tool_text})
         except Exception as e:
             # Once headers are sent the HTTP status cannot change; report stream errors as data.
