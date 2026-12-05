@@ -674,7 +674,8 @@ RUN_CODE_TOOL = {
             "computed numbers or rounded values you need for your final answer to stdout. If the code creates a "
             "matplotlib figure, it is shown to the user automatically (no need to save files). "
             "Plotting tips: draw the FULL curve (e.g. both semicircles for a circle), use "
-            "plt.gca().set_aspect('equal'), set sensible xlim/ylim around the region of interest "
+            "plt.gca().set_aspect('equal') for geometry, NEVER use sharex=True when subplots have different "
+            "x-units (e.g. time vs frequency), set sensible xlim/ylim around the region of interest "
             "(for unbounded curves like parabolas, clip ylim just past the vertex/intersections so "
             "the bounded region isn't squashed), and annotate points with their coordinates. No network/file access."
         ),
@@ -1305,9 +1306,28 @@ async def chat(request: ChatRequest):
                                         "credit": "matplotlib",
                                     }]
                                 }) + "\n"
-                            # NOTE: automatic visual (vision-model) plot checking is
-                            # intentionally disabled — it forced a second model load
-                            # and slowed every plot turn. Math is already verified.
+                            # Run visual plot check ONLY with the active model when it
+                            # supports vision (unload_after=False, same num_ctx -> zero
+                            # VRAM reload churn). Text-only models skip this step.
+                            plot_issue = ""
+                            if res.get("plot"):
+                                try:
+                                    caps = await ollama.get_capabilities(request.model)
+                                    if "vision" in caps:
+                                        yield json.dumps({"search_status": "Checking figure…"}) + "\n"
+                                        verdict = await ollama.verify_plot(
+                                            res["plot"],
+                                            last_user_message,
+                                            vision_model=request.model,
+                                            unload_after=False,
+                                            num_ctx=request.context_window,
+                                        )
+                                        if verdict:
+                                            yield json.dumps({"plot_check": verdict}) + "\n"
+                                            if verdict.strip().upper().startswith("ISSUE"):
+                                                plot_issue = verdict.strip()
+                                except Exception as exc:
+                                    logger.warning("Same-model plot check failed: %s", exc)
                             parts = []
                             if latex:
                                 parts.append(
@@ -1315,6 +1335,11 @@ async def chat(request: ChatRequest):
                                 )
                             if res.get("plot"):
                                 parts.append("A matplotlib figure was rendered and shown to the user.")
+                                if plot_issue:
+                                    parts.append(
+                                        "Visual review flagged a plotting issue: " + plot_issue
+                                        + "\nFix ONLY the plotting code and call `run_code` again (never alter verified numbers)."
+                                    )
                                 if not res.get("output"):
                                     parts.append(
                                         "Note: nothing was printed to stdout. If you need any computed numeric or "
