@@ -34,21 +34,44 @@ export function base64ToDataUrl(b64: string, mime = 'audio/wav'): string {
 
 /**
  * Split buffered text into ready-to-speak sentences.
- * Mirrors the Streamlit frontend: split after . ! ? followed by whitespace,
- * or on newlines; keep fragments < 12 chars without terminal punctuation.
+ *
+ * Speech-aware: avoids treating list markers ("1.", "-", "*") or abbreviations
+ * as sentence ends, ignores headings, and only emits chunks that contain real
+ * words. This prevents the "speak a couple words then restart" stutter when
+ * markdown streams in token by token.
  */
 export function popCompleteSentences(buffer: string): { ready: string[]; rest: string } {
   const ready: string[] = []
   let rest = buffer
-  const re = /(?<=[.!?])\s+|\n+/g
+
+  const emit = (raw: string) => {
+    // Strip leading list/heading markers so TTS never reads "1." or "#".
+    let text = raw
+      .replace(/^\s{0,3}#{1,6}\s*/, '') // heading
+      .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '') // bullet or "1." / "1)"
+      .replace(/[*_`~#|>]+/g, '') // markdown marks
+      .replace(/\s+/g, ' ')
+      .trim()
+    // Require real words and a minimum length to be worth speaking.
+    const words = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0
+    if (words >= 2 && /[\p{L}]/u.test(text)) ready.push(text)
+  }
+
+  // A real sentence boundary: . ! ? followed by whitespace, and the next
+  // character is NOT a lowercase letter/digit (avoids "1. Ancient" and "e.g.").
+  // Newlines also end a chunk, but only when we already have real text.
+  const boundary = /(?<=[.!?])\s+(?=[^\s a-z0-9])|\n+/g
+
   while (true) {
-    re.lastIndex = 0
-    const match = re.exec(rest)
+    boundary.lastIndex = 0
+    const match = boundary.exec(rest)
     if (!match) break
-    const head = rest.slice(0, match.index).trim()
+    const head = rest.slice(0, match.index)
     const tail = rest.slice(match.index + match[0].length)
-    if (head.length < 12 && !/[.!?]$/.test(head)) break
-    if (head) ready.push(head)
+    const words = head.match(/[\p{L}\p{N}]+/gu)?.length ?? 0
+    // Wait for more text if this chunk is too small to be a sentence.
+    if (words < 3 && !/[.!?]\s*$/.test(head)) break
+    emit(head)
     rest = tail
   }
   return { ready, rest }

@@ -357,6 +357,12 @@ export function Sidebar({
                   onChange={(v) => update('deepResearch', v)}
                   help="Multi-step research: searches, opens webpages, and searches inside pages."
                 />
+                <Toggle
+                  label="Auto-speak replies"
+                  checked={settings.ttsEnabled}
+                  onChange={(v) => update('ttsEnabled', v)}
+                  help="Automatically read new assistant replies aloud using the selected voice."
+                />
                 {providerOptions.length > 1 && (
                   <Select
                     label="Search provider"
@@ -371,12 +377,6 @@ export function Sidebar({
           ) : (
             <>
               <Section title="Voice">
-                <Toggle
-                  label="Auto-speak replies"
-                  checked={settings.ttsEnabled}
-                  onChange={(v) => update('ttsEnabled', v)}
-                  help="Automatically read new assistant replies aloud using the selected voice."
-                />
                 <Select
                   label="Voice"
                   value={voices[settings.ttsVoice] ? settings.ttsVoice : 'af_bella'}

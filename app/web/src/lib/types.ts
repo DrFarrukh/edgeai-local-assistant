@@ -55,6 +55,14 @@ export interface SearchStatusChunk {
 export interface SearchResultsChunk {
   search_results: Source[]
 }
+export interface SearchImagesChunk {
+  search_images: ImageResult[]
+}
+export interface ImageResult {
+  url: string
+  alt: string
+  source: string
+}
 export interface SearchErrorChunk {
   search_error: string
 }
@@ -80,6 +88,7 @@ export interface MessageChunk {
 export type ChatChunk =
   | SearchStatusChunk
   | SearchResultsChunk
+  | SearchImagesChunk
   | SearchErrorChunk
   | ErrorChunk
   | MessageChunk

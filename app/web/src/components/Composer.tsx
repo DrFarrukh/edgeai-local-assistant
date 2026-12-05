@@ -127,11 +127,15 @@ export function Composer({ onSend, disabled, streaming, onStop }: ComposerProps)
   const submit = () => {
     const trimmed = text.trim()
     if (!trimmed && attachments.length === 0) return
-    if (disabled) return
+    if (disabled || streaming) return
     onSend(trimmed, attachments)
     setAttachments([])
     setText('')
-    if (textareaRef.current) textareaRef.current.style.height = 'auto'
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto'
+      // Keep focus so the cursor stays in the box after sending.
+      textareaRef.current.focus()
+    }
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {

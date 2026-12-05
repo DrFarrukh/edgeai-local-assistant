@@ -239,12 +239,13 @@ async def _autofetch_top_results(
     fetched_urls: "set[str]",
     top_n: int = 3,
     per_page_chars: int = 2500,
-) -> tuple[list[str], "set[str]"]:
+) -> tuple[list[str], "set[str]", list[dict]]:
     """Fetch the top search results concurrently and return short text excerpts.
 
     Used in Deep Research so the model sees real page content (and sources it
     might otherwise skip), instead of relying on it to guess which URLs to open.
-    Returns the excerpts plus the updated set of already-fetched URLs.
+    Returns the excerpts, the updated set of already-fetched URLs, and any
+    images discovered on those pages.
     """
     targets: list[str] = []
     for result in results:
@@ -257,22 +258,30 @@ async def _autofetch_top_results(
         if len(targets) >= top_n:
             break
     if not targets:
-        return [], fetched_urls
+        return [], fetched_urls, []
 
-    async def _fetch(url: str) -> str | None:
+    async def _fetch(url: str) -> tuple[str | None, list[dict]]:
         try:
             page = await fetch_page(url, max_chars=per_page_chars)
         except Exception as exc:  # pragma: no cover - network dependent
-            return f"### {url}\n[Could not read page: {exc}]"
+            return f"### {url}\n[Could not read page: {exc}]", []
         text = str(page.get("text") or "").strip()
+        imgs = [
+            {"url": img.get("url", ""), "alt": img.get("alt", ""), "source": str(page.get("url") or url)}
+            for img in (page.get("images") or [])
+            if img.get("url")
+        ]
         if not text:
-            return None
-        return f"### {page.get('title') or url}\nURL: {page.get('url') or url}\n{text}"
+            return None, imgs
+        return f"### {page.get('title') or url}\nURL: {page.get('url') or url}\n{text}", imgs
 
-    fetched = await asyncio.gather(*(_fetch(url) for url in targets))
-    excerpts = [item for item in fetched if item]
+    results_pairs = await asyncio.gather(*(_fetch(url) for url in targets))
+    excerpts = [item[0] for item in results_pairs if item[0]]
+    images: list[dict] = []
+    for _, imgs in results_pairs:
+        images.extend(imgs)
     fetched_urls.update(targets)
-    return excerpts, fetched_urls
+    return excerpts, fetched_urls, images
 
 
 @app.post("/chat")
@@ -452,12 +461,14 @@ async def chat(request: ChatRequest):
                                 for i, r in enumerate(results, start=1)
                             ) or "No web results found."
                             if request.deep_research and results:
-                                excerpts, fetched_urls = await _autofetch_top_results(
+                                excerpts, fetched_urls, images = await _autofetch_top_results(
                                     results,
                                     fetched_urls,
                                     top_n=3,
                                     per_page_chars=2500,
                                 )
+                                if images:
+                                    yield json.dumps({"search_images": images[:8]}) + "\n"
                                 if excerpts:
                                     yield json.dumps({
                                         "search_status": f"Auto-read {len(excerpts)} top source(s) for depth"
@@ -481,6 +492,13 @@ async def chat(request: ChatRequest):
                             page = await fetch_page(url)
                             fetched_urls.add(url)
                             yield json.dumps({"search_results": [{"title": page["title"], "url": page["url"], "snippet": str(page["text"])[:240]}]}) + "\n"
+                            page_images = [
+                                {"url": img.get("url", ""), "alt": img.get("alt", ""), "source": str(page.get("url") or url)}
+                                for img in (page.get("images") or [])
+                                if img.get("url")
+                            ]
+                            if page_images:
+                                yield json.dumps({"search_images": page_images[:6]}) + "\n"
                             links_text = "\n".join(f"- {l['title']}: {l['url']}" for l in page.get("links", []))
                             tool_text = f"Title: {page['title']}\nURL: {page['url']}\n\n{page['text']}"
                             if links_text:

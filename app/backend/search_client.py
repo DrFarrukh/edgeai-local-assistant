@@ -315,8 +315,40 @@ def _extract_html_sync(html_text: str, base_url: str, max_chars: int) -> Dict[st
 
     soup = BeautifulSoup(html_text, "html.parser")
     title = (soup.title.string or "").strip() if soup.title and soup.title.string else base_url
+
+    # Collect candidate images BEFORE removing markup (og:image, <img>).
+    images: List[Dict[str, str]] = []
+    seen_imgs = set()
+
+    def _add_image(url: str, alt: str = "") -> None:
+        if not url:
+            return
+        absolute = urljoin(base_url, url.strip())
+        if not absolute.startswith(("http://", "https://")):
+            return
+        lower = absolute.lower().split("?")[0]
+        if lower.endswith((".svg", ".ico")):
+            return
+        if absolute in seen_imgs:
+            return
+        seen_imgs.add(absolute)
+        images.append({"url": absolute, "alt": (alt or "").strip()[:120]})
+
+    for meta in soup.find_all("meta"):
+        prop = (meta.get("property") or meta.get("name") or "").lower()
+        if prop in ("og:image", "twitter:image", "og:image:url"):
+            _add_image(meta.get("content") or "")
+
+    for img in soup.find_all("img"):
+        _add_image(img.get("src") or img.get("data-src") or "", img.get("alt") or "")
+        if len(images) >= 8:
+            break
+
     for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "header", "aside"]):
         tag.decompose()
+    # Images are surfaced separately; drop them from the text pass.
+    for img in soup.find_all("img"):
+        img.decompose()
 
     links: List[Dict[str, str]] = []
     seen_hrefs = set()
@@ -334,7 +366,7 @@ def _extract_html_sync(html_text: str, base_url: str, max_chars: int) -> Dict[st
     clean_text = "\n".join(line for line in lines if line)
     if len(clean_text) > max_chars:
         clean_text = clean_text[:max_chars] + "\n...[truncated]"
-    return {"title": title, "url": base_url, "text": clean_text, "links": links}
+    return {"title": title, "url": base_url, "text": clean_text, "links": links, "images": images[:8]}
 
 
 async def fetch_page(url: str, max_chars: int = 8000) -> Dict[str, object]:
@@ -350,11 +382,11 @@ async def fetch_page(url: str, max_chars: int = 8000) -> Dict[str, object]:
         response.raise_for_status()
         content_type = response.headers.get("content-type", "").lower()
         if "html" not in content_type and "text" not in content_type:
-            return {"title": url, "url": str(response.url), "text": f"Unsupported content-type: {content_type}", "links": []}
+            return {"title": url, "url": str(response.url), "text": f"Unsupported content-type: {content_type}", "links": [], "images": []}
         if "html" in content_type:
             return await asyncio.to_thread(_extract_html_sync, response.text, str(response.url), max_chars)
         text = response.text[:max_chars]
-        return {"title": url, "url": str(response.url), "text": text, "links": []}
+        return {"title": url, "url": str(response.url), "text": text, "links": [], "images": []}
 
 
 async def search_in_page(url: str, query: str, max_matches: int = 6) -> Dict[str, object]:

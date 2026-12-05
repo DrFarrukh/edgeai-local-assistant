@@ -25,6 +25,7 @@ import type {
   ChatMessage,
   ChatRequest,
   GenerationStats,
+  ImageResult,
   SearchProvider,
   Source,
 } from './lib/types'
@@ -189,13 +190,6 @@ export default function App() {
     if (el) el.scrollTop = el.scrollHeight
   }, [messages, liveContent, liveThinking, liveSteps])
 
-  const enqueueTts = useCallback(
-    (text: string, done = false) => {
-      if (!ttsStream.current) return
-      void ttsStream.current.enqueue(text.slice(0, 4096), done, settings.ttsVoice, voiceToProvider(settings.ttsVoice))
-    },
-    [settings.ttsVoice],
-  )
 
   // Gapless streaming TTS via a single shared Web Audio player.
   const ttsPlayerRef = useRef<TtsPlayer | null>(null)
@@ -318,7 +312,6 @@ export default function App() {
       setSidebarOpen(false)
 
       // Start streaming TTS if enabled.
-      let ttsBuffer = ''
       if (settings.ttsEnabled) {
         // Stop any playback from a previous reply so streams never overlap.
         ttsPlayerRef.current?.stop()
@@ -338,18 +331,8 @@ export default function App() {
       let thinkingAcc = ''
       let steps: string[] = []
       let sources: Source[] = []
+      let images: ImageResult[] = []
       let stats: GenerationStats | undefined
-
-      const flushTts = (chunk: string) => {
-        if (!ttsStream.current) return
-        ttsBuffer += chunk
-        const { ready, rest } = popCompleteSentences(ttsBuffer)
-        ttsBuffer = rest
-        for (const sentence of ready) {
-          // Skip fragments with no speakable letters/digits (e.g. emoji or "**").
-          if (/[\p{L}\p{N}]/u.test(sentence)) enqueueTts(sentence, false)
-        }
-      }
 
       try {
         await streamChat(
@@ -364,6 +347,14 @@ export default function App() {
                 if (s.url && !seen.has(s.url)) {
                   seen.add(s.url)
                   sources.push(s)
+                }
+              }
+            } else if ('search_images' in chunk) {
+              const seen = new Set(images.map((i) => i.url))
+              for (const img of chunk.search_images) {
+                if (img.url && !seen.has(img.url)) {
+                  seen.add(img.url)
+                  images.push(img)
                 }
               }
             } else if ('search_error' in chunk) {
@@ -381,7 +372,6 @@ export default function App() {
               if (msg.content) {
                 accumulator += msg.content
                 setLiveContent(accumulator)
-                flushTts(msg.content)
               }
             }
             if ('done' in chunk && chunk.done) {
@@ -408,10 +398,20 @@ export default function App() {
         }
       } finally {
         if (ttsStream.current) {
-          const tail = ttsBuffer.trim()
-          if (tail && /[\p{L}\p{N}]/u.test(tail)) enqueueTts(tail, true)
-          else enqueueTts('', true)
+          // Speak the completed reply once, sentence by sentence, strictly in
+          // order (each enqueue is awaited so audio never plays out of order).
+          const stream = ttsStream.current
           ttsStream.current = null
+          const { ready } = popCompleteSentences(accumulator + '\n')
+          const sentences = (ready.length ? ready : accumulator.trim() ? [accumulator.trim()] : []).filter(
+            (s) => /[\p{L}]/u.test(s),
+          )
+          void (async () => {
+            for (const sentence of sentences) {
+              await stream.enqueue(sentence.slice(0, 4096), false, settings.ttsVoice, voiceToProvider(settings.ttsVoice))
+            }
+            await stream.enqueue('', true, settings.ttsVoice, voiceToProvider(settings.ttsVoice))
+          })()
         }
         const assistant: UIMessage = {
           id: uid(),
@@ -420,6 +420,7 @@ export default function App() {
           thinking: thinkingAcc || undefined,
           steps: steps.length ? steps : undefined,
           sources: sources.length ? sources : undefined,
+          images: images.length ? images : undefined,
           stats,
         }
         setMessages((prev) => [...prev, assistant])
@@ -446,7 +447,6 @@ export default function App() {
       capabilities,
       messages,
       thinkLevels,
-      enqueueTts,
       playTtsChunk,
     ],
   )
@@ -455,8 +455,8 @@ export default function App() {
     abortRef.current?.abort()
   }, [])
 
-  // One-shot speech synthesis for a given voice (used by Speak + voice tester).
-  const synthesizeVoice = useCallback(async (voice: string, text: string) => {
+  // One-shot speech synthesis for a given voice; returns a blob URL.
+  const synthesizeBlob = useCallback(async (voice: string, text: string): Promise<string> => {
     const provider = voiceToProvider(voice)
     const body =
       provider === 'ollama'
@@ -469,19 +469,23 @@ export default function App() {
     })
     if (!res.ok) throw new Error(`TTS failed (${res.status})`)
     const blob = await res.blob()
-    const audio = new Audio(URL.createObjectURL(blob))
-    await audio.play().catch(() => {})
+    return URL.createObjectURL(blob)
   }, [])
 
+  // "Listen" builds a Streamlit-style visible audio player on the message.
   const handleSpeak = useCallback(
-    async (text: string) => {
+    async (messageId: string, text: string) => {
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, speaking: true } : m)))
       try {
-        await synthesizeVoice(settings.ttsVoice, text)
+        const url = await synthesizeBlob(settings.ttsVoice, text)
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, audioUrl: url, speaking: false } : m)),
+        )
       } catch {
-        /* ignore */
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, speaking: false } : m)))
       }
     },
-    [settings.ttsVoice, synthesizeVoice],
+    [settings.ttsVoice, synthesizeBlob],
   )
 
   const [testingVoice, setTestingVoice] = useState<string | null>(null)
@@ -489,17 +493,19 @@ export default function App() {
     async (voice: string) => {
       setTestingVoice(voice)
       try {
-        await synthesizeVoice(
+        const url = await synthesizeBlob(
           voice,
           `Hi, this is the ${voice} voice. Here is a short sample of how I sound when reading your replies.`,
         )
+        const audio = new Audio(url)
+        await audio.play().catch(() => {})
       } catch {
         /* ignore */
       } finally {
         setTimeout(() => setTestingVoice(null), 1200)
       }
     },
-    [synthesizeVoice],
+    [synthesizeBlob],
   )
 
   const onNewChat = useCallback(() => {
@@ -629,7 +635,7 @@ export default function App() {
         <div className="sticky bottom-0 pt-2" style={{ background: 'linear-gradient(to top, var(--app-bg) 30%, color-mix(in srgb, var(--app-bg) 92%, transparent))' }}>
           <Composer
             onSend={handleSend}
-            disabled={!settings.model || streaming}
+            disabled={!settings.model}
             streaming={streaming}
             onStop={handleStop}
           />
