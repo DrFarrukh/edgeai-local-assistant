@@ -183,3 +183,10 @@ export interface SpeechStreamItem {
   audio_b64?: string
   error?: string
 }
+
+export interface UploadJob {
+  id: string
+  name: string
+  status: 'queued' | 'processing' | 'done' | 'error'
+  error?: string
+}

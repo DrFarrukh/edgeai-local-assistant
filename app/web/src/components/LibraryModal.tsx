@@ -26,6 +26,7 @@ interface LibraryModalProps {
   chatId: string | null
   docsRefreshKey?: number
   onChanged?: () => void
+  onEnqueueUploads?: (files: FileList | File[]) => void
 }
 
 type KindFilter = 'all' | 'docs' | 'image' | 'audio'
@@ -89,6 +90,7 @@ export function LibraryModal({
   chatId,
   docsRefreshKey = 0,
   onChanged,
+  onEnqueueUploads,
 }: LibraryModalProps) {
   const [library, setLibrary] = useState<RagDocument[]>([])
   const [attachedIds, setAttachedIds] = useState<Set<string>>(new Set())
@@ -148,6 +150,10 @@ export function LibraryModal({
 
   const handleUpload = async (files: FileList | null) => {
     if (!files || !files.length) return
+    if (onEnqueueUploads) {
+      onEnqueueUploads(files)
+      return
+    }
     setUploading(true)
     setError(null)
     try {

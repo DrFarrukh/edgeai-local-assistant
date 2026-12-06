@@ -16,6 +16,7 @@ import {
   transcribeAudio,
   summarizeTitle,
   unloadAllModels,
+  uploadRagDocument,
 } from './lib/api'
 import {
   forcedCtxFor,
@@ -36,6 +37,7 @@ import type {
   WeatherData,
   MathResult,
   CodeExecItem,
+  UploadJob,
 } from './lib/types'
 import type { PlotFigure } from './components/PlotCard'
 import {
@@ -161,6 +163,10 @@ export default function App() {
   const [refsTab, setRefsTab] = useState<'references' | 'documents'>('references')
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [docsRefreshKey, setDocsRefreshKey] = useState(0)
+  const [uploadJobs, setUploadJobs] = useState<UploadJob[]>([])
+  const uploadQueueRef = useRef<{ id: string; file: File; chatId: string | null }[]>([])
+  const uploadWorkerActiveRef = useRef(false)
+  const [heldSend, setHeldSend] = useState<{ text: string; attachments: PendingAttachment[] } | null>(null)
   const [location, setLocation] = useState<string>('')
   const [locating, setLocating] = useState(false)
   const [allModels, setAllModels] = useState<string[]>([])
@@ -484,6 +490,11 @@ export default function App() {
   const handleSend = useCallback(
     async (text: string, attachments: PendingAttachment[]) => {
       if (!settings.model) return
+      const activeUploads = uploadJobs.some((j) => j.status === 'queued' || j.status === 'processing')
+      if (activeUploads) {
+        setHeldSend({ text, attachments })
+        return
+      }
 
       let prompt = text
       const media: UIMessage['media'] = []
@@ -825,6 +836,66 @@ export default function App() {
       location,
     ],
   )
+
+  const enqueueUploads = useCallback(
+    (files: FileList | File[]) => {
+      const list = Array.from(files)
+      if (!list.length) return
+      const targetChatId = currentId
+      const newJobs: UploadJob[] = list.map((file) => ({
+        id: uid(),
+        name: file.name,
+        status: 'queued',
+      }))
+      list.forEach((file, idx) => {
+        uploadQueueRef.current.push({ id: newJobs[idx].id, file, chatId: targetChatId })
+      })
+      setUploadJobs((prev) => [...prev, ...newJobs])
+
+      if (uploadWorkerActiveRef.current) return
+      uploadWorkerActiveRef.current = true
+      void (async () => {
+        try {
+          while (uploadQueueRef.current.length > 0) {
+            const next = uploadQueueRef.current.shift()!
+            setUploadJobs((prev) =>
+              prev.map((j) => (j.id === next.id ? { ...j, status: 'processing' } : j)),
+            )
+            try {
+              await uploadRagDocument(next.file, next.chatId)
+              setDocsRefreshKey((k) => k + 1)
+              setUploadJobs((prev) => prev.filter((j) => j.id !== next.id))
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Upload failed'
+              setUploadJobs((prev) =>
+                prev.map((j) => (j.id === next.id ? { ...j, status: 'error', error: msg } : j)),
+              )
+              setTimeout(() => {
+                setUploadJobs((prev) => prev.filter((j) => j.id !== next.id))
+              }, 6000)
+            }
+          }
+        } finally {
+          uploadWorkerActiveRef.current = false
+        }
+      })()
+    },
+    [currentId],
+  )
+
+  const activeUploadCount = useMemo(
+    () => uploadJobs.filter((j) => j.status === 'queued' || j.status === 'processing').length,
+    [uploadJobs],
+  )
+
+  // Automatically release a held prompt as soon as all queued uploads finish.
+  useEffect(() => {
+    if (activeUploadCount === 0 && heldSend && !streaming) {
+      const queued = heldSend
+      setHeldSend(null)
+      void handleSend(queued.text, queued.attachments)
+    }
+  }, [activeUploadCount, heldSend, streaming, handleSend])
 
   const handleStop = useCallback(() => {
     abortRef.current?.abort()
@@ -1236,6 +1307,10 @@ export default function App() {
             ctxUsed={lastCtxUsed}
             chatId={currentId}
             onOpenLibrary={() => setLibraryOpen(true)}
+            onEnqueueUploads={enqueueUploads}
+            activeUploadCount={activeUploadCount}
+            heldPromptText={heldSend?.text ?? null}
+            onCancelHeldPrompt={() => setHeldSend(null)}
             onDocumentUploaded={() => {
               setDocsRefreshKey((k) => k + 1)
               setRefsTab('documents')
@@ -1255,6 +1330,8 @@ export default function App() {
         onTabChange={setRefsTab}
         docsRefreshKey={docsRefreshKey}
         onOpenLibrary={() => setLibraryOpen(true)}
+        onEnqueueUploads={enqueueUploads}
+        uploadJobs={uploadJobs}
       />
 
       <LibraryModal
@@ -1262,6 +1339,7 @@ export default function App() {
         onClose={() => setLibraryOpen(false)}
         chatId={currentId}
         docsRefreshKey={docsRefreshKey}
+        onEnqueueUploads={enqueueUploads}
         onChanged={() => {
           setDocsRefreshKey((k) => k + 1)
         }}

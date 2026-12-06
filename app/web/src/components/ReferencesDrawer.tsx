@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { X, Globe, Link2, FileText, Plus, Loader2, Library } from 'lucide-react'
-import type { Source } from '../lib/types'
+import { X, Globe, Link2, FileText, Plus, Loader2, Library, AlertCircle } from 'lucide-react'
+import type { Source, UploadJob } from '../lib/types'
 import {
   detachRagDocument,
   fetchRagDocuments,
-  uploadRagDocument,
   type RagDocument,
 } from '../lib/api'
 
@@ -18,9 +17,11 @@ interface Props {
   onTabChange?: (tab: 'references' | 'documents') => void
   docsRefreshKey?: number
   onOpenLibrary?: () => void
+  onEnqueueUploads?: (files: FileList | File[]) => void
+  uploadJobs?: UploadJob[]
 }
 
-/** Right-hand drawer with References (web sources) and Documents (per-chat attached RAG docs). */
+/** Right-hand drawer with References (web sources) and Attachments (per-chat RAG files). */
 export function ReferencesDrawer({
   open,
   onClose,
@@ -30,10 +31,10 @@ export function ReferencesDrawer({
   onTabChange,
   docsRefreshKey = 0,
   onOpenLibrary,
+  onEnqueueUploads,
+  uploadJobs = [],
 }: Props) {
   const [docs, setDocs] = useState<RagDocument[]>([])
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const refreshDocs = () => {
@@ -48,20 +49,9 @@ export function ReferencesDrawer({
     refreshDocs()
   }, [chatId, docsRefreshKey, open])
 
-  const onUpload = async (files: FileList | null) => {
+  const onUpload = (files: FileList | null) => {
     if (!files || !files.length) return
-    setBusy(true)
-    setMsg(null)
-    try {
-      for (const f of Array.from(files)) {
-        await uploadRagDocument(f, chatId)
-      }
-      refreshDocs()
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Upload failed')
-    } finally {
-      setBusy(false)
-    }
+    onEnqueueUploads?.(files)
   }
 
   const onDetach = async (docId: string) => {
@@ -136,11 +126,10 @@ export function ReferencesDrawer({
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
-                  disabled={busy}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface2 px-3 py-2 text-xs font-medium text-soft hover:bg-surfacehover transition-colors disabled:opacity-50"
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface2 px-3 py-2 text-xs font-medium text-soft hover:bg-surfacehover transition-colors"
                 >
-                  {busy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                  {busy ? 'Uploading…' : 'Upload'}
+                  <Plus size={14} />
+                  Upload
                 </button>
                 <button
                   type="button"
@@ -151,12 +140,40 @@ export function ReferencesDrawer({
                   From library
                 </button>
               </div>
-              {msg && <div className="px-1 text-[0.8rem] text-red-400">{msg}</div>}
-              {docs.length === 0 ? (
-                <div className="px-1 py-2 text-sm text-muted">
-                  No documents attached to this chat. Upload a file or add one from your library.
+              {uploadJobs.length > 0 && (
+                <div className="space-y-1">
+                  {uploadJobs.map((job) => (
+                    <div
+                      key={job.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-line/70 bg-surface2/60 px-3 py-1.5 text-[0.78rem]"
+                    >
+                      <span className="truncate text-soft" title={job.name}>
+                        {job.name}
+                      </span>
+                      {job.status === 'processing' && (
+                        <span className="inline-flex shrink-0 items-center gap-1 text-brand-blue">
+                          <Loader2 size={12} className="animate-spin" />
+                          Processing
+                        </span>
+                      )}
+                      {job.status === 'queued' && (
+                        <span className="shrink-0 text-muted">Queued</span>
+                      )}
+                      {job.status === 'error' && (
+                        <span className="inline-flex shrink-0 items-center gap-1 text-red-400" title={job.error}>
+                          <AlertCircle size={12} />
+                          Failed
+                        </span>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ) : (
+              )}
+              {docs.length === 0 && uploadJobs.length === 0 ? (
+                <div className="px-1 py-2 text-sm text-muted">
+                  No attachments in this chat. Upload a file or add one from your library.
+                </div>
+              ) : docs.length > 0 ? (
                 <div className="space-y-1.5">
                   <div className="px-1 text-[0.72rem] font-semibold uppercase tracking-wider text-faint">
                     In this chat ({docs.length})
@@ -180,7 +197,7 @@ export function ReferencesDrawer({
                     </div>
                   ))}
                 </div>
-              )}
+              ) : null}
             </div>
           ) : (
             <section>

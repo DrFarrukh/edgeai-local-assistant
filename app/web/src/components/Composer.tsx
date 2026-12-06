@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus, ChevronDown, Check, MapPin, Globe, Atom, Volume2, Upload, Library } from 'lucide-react'
 import { isAudioFile, float32ToWav, blobToBase64 } from '../lib/utils'
-import { transcribeAudio, uploadRagDocument } from '../lib/api'
+import { transcribeAudio } from '../lib/api'
 import { modelLabel } from '../lib/settings'
 
 export interface PendingAttachment {
@@ -36,6 +36,10 @@ interface ComposerProps {
   chatId?: string | null
   onDocumentUploaded?: () => void
   onOpenLibrary?: () => void
+  onEnqueueUploads?: (files: FileList | File[]) => void
+  activeUploadCount?: number
+  heldPromptText?: string | null
+  onCancelHeldPrompt?: () => void
 }
 
 const ACCEPT =
@@ -62,9 +66,13 @@ export function Composer({
   onToggleAutoSpeak,
   contextWindow,
   ctxUsed = 0,
-  chatId,
+  chatId: _chatId,
   onDocumentUploaded,
   onOpenLibrary,
+  onEnqueueUploads,
+  activeUploadCount = 0,
+  heldPromptText,
+  onCancelHeldPrompt,
 }: ComposerProps) {
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
@@ -76,7 +84,7 @@ export function Composer({
   const modelRef = useRef<HTMLDivElement>(null)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
   const attachMenuRef = useRef<HTMLDivElement>(null)
-  const [docNotice, setDocNotice] = useState<string | null>(null)
+  const [docNotice] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const audioInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -89,24 +97,13 @@ export function Composer({
   const sttTimerRef = useRef<number | null>(null)
   const captionBaseRef = useRef('') // typed text at record start (kept intact)
 
-  const addFiles = async (files: FileList | null) => {
+  const addFiles = (files: FileList | null) => {
     if (!files) return
     const next: PendingAttachment[] = []
+    const docFiles: File[] = []
     for (const file of Array.from(files)) {
       if (DOC_EXT_RE.test(file.name)) {
-        setDocNotice(`Indexing ${file.name}…`)
-        try {
-          const uploaded = await uploadRagDocument(file, chatId)
-          setDocNotice(
-            uploaded.deduplicated
-              ? `Attached ${file.name} (reused from library)`
-              : `Indexed ${file.name} for this chat`,
-          )
-          onDocumentUploaded?.()
-          setTimeout(() => setDocNotice(null), 4000)
-        } catch (e) {
-          setDocNotice(e instanceof Error ? e.message : `Failed to index ${file.name}`)
-        }
+        docFiles.push(file)
         continue
       }
       const isAudio = isAudioFile(file)
@@ -117,10 +114,12 @@ export function Composer({
       }
       if (!isAudio) att.preview = URL.createObjectURL(file)
       next.push(att)
-      // Also register image/audio in the current chat's Attachments + Library.
-      void uploadRagDocument(file, chatId)
-        .then(() => onDocumentUploaded?.())
-        .catch(() => {})
+      // Also queue image/audio for the current chat's Attachments + Library.
+      docFiles.push(file)
+    }
+    if (docFiles.length) {
+      onEnqueueUploads?.(docFiles)
+      onDocumentUploaded?.()
     }
     if (next.length) setAttachments((prev) => [...prev, ...next])
   }
@@ -604,9 +603,32 @@ export function Composer({
           )}
         </div>
       </div>
-      {docNotice && (
+      {heldPromptText ? (
+        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-brand-blue/30 bg-brand-blue/10 px-3 py-1.5 text-xs text-soft">
+          <span className="flex items-center gap-1.5 truncate">
+            <Loader2 size={12} className="shrink-0 animate-spin text-brand-blue" />
+            <span className="truncate">
+              Holding prompt until {activeUploadCount || 1} file(s) finish processing: “{heldPromptText}”
+            </span>
+          </span>
+          {onCancelHeldPrompt && (
+            <button
+              type="button"
+              onClick={onCancelHeldPrompt}
+              className="shrink-0 rounded px-1.5 py-0.5 text-muted hover:bg-surfacehover hover:text-app"
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+      ) : activeUploadCount > 0 ? (
+        <div className="mb-1.5 flex items-center gap-1.5 px-3 text-xs text-muted">
+          <Loader2 size={12} className="animate-spin text-brand-blue" />
+          Processing {activeUploadCount} queued file(s) in background…
+        </div>
+      ) : docNotice ? (
         <div className="mb-1.5 px-3 text-xs text-muted">{docNotice}</div>
-      )}
+      ) : null}
       {recording && (
         <div className="mt-1.5 flex items-center gap-2 px-3 text-xs text-muted">
           <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
