@@ -75,7 +75,7 @@ export async function summarizeTitle(model: string, transcript: string, contextW
       {
         role: 'user' as const,
         content:
-          'Summarize this chat in a title of at most 3 words. ' +
+          'Summarize this chat in a title of 4 words. ' +
           'Reply with ONLY the title, no quotes or punctuation at the end.\n\n' +
           transcript.slice(0, 2000),
         images: [],
@@ -88,7 +88,7 @@ export async function summarizeTitle(model: string, transcript: string, contextW
     deep_research: false,
     search_provider: 'ddg' as const,
     tavily_api_key: null,
-    system_prompt: 'You generate very short chat titles of at most 3 words.',
+    system_prompt: 'You generate very short chat titles of 4 words.',
   }
   try {
     let text = ''

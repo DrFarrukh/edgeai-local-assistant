@@ -21,6 +21,35 @@ def _is_selectable_model(model: Dict[str, Any]) -> bool:
     return bool(name) and "coder" not in name.casefold()
 
 
+def _sampling_options(model: str, temperature: float, think: Any) -> Dict[str, Any]:
+    """Return per-model sampling defaults (using recommended temp when slider is at 0.7)."""
+    m = (model or "").lower()
+    is_default_temp = abs(temperature - 0.7) < 1e-6
+    thinking_on = bool(think) and str(think).lower() not in ("false", "0", "off", "none")
+
+    if "qwen3.5" in m or "qwen35" in m:
+        return {
+            "temperature": (0.6 if thinking_on else 0.7) if is_default_temp else temperature,
+            "top_p": 0.95 if thinking_on else 0.80,
+            "top_k": 20,
+            # Keep presence_penalty low so coding retries aren't penalized for rewriting lines.
+            "presence_penalty": 0.3,
+        }
+    if "gemma4" in m:
+        return {
+            "temperature": 1.0 if is_default_temp else temperature,
+            "top_p": 0.95,
+            "top_k": 64,
+        }
+    if "lfm3" in m:
+        return {
+            "temperature": 0.1 if is_default_temp else temperature,
+            "top_k": 50,
+            "repeat_penalty": 1.1,
+        }
+    return {"temperature": temperature}
+
+
 class OllamaClient:
     def __init__(self, base_url: str = OLLAMA_URL, timeout: float = 10.0, keep_alive: str = DEFAULT_KEEP_ALIVE):
         self.base_url = base_url.rstrip("/")
@@ -110,24 +139,31 @@ class OllamaClient:
         if system_prompt and system_prompt.strip():
             messages.insert(0, {"role": "system", "content": system_prompt.strip()})
 
+        options = _sampling_options(model, temperature, think)
+        options["num_ctx"] = context_window
+        options["num_predict"] = -1
+
         payload: Dict[str, Any] = {
             "model": model,
             "messages": messages,
             "stream": True,
             "think": think,
             "keep_alive": self.keep_alive,
-            "options": {
-                "temperature": temperature,
-                "num_ctx": context_window,
-                "num_predict": -1,
-            }
+            "options": options,
         }
         if tools:
             payload["tools"] = tools
         logger.info(
-            "chat_stream model=%s num_ctx=%s keep_alive=%s think=%s tools=%d msgs=%d",
-            model, payload["options"].get("num_ctx"), payload.get("keep_alive"),
-            think, len(tools or []), len(messages),
+            "chat_stream model=%s num_ctx=%s temp=%s top_k=%s top_p=%s keep_alive=%s think=%s tools=%d msgs=%d",
+            model,
+            options.get("num_ctx"),
+            options.get("temperature"),
+            options.get("top_k"),
+            options.get("top_p"),
+            payload.get("keep_alive"),
+            think,
+            len(tools or []),
+            len(messages),
         )
 
         async with httpx.AsyncClient(timeout=None) as client:
@@ -248,24 +284,34 @@ class OllamaClient:
         vision_model: str = "lfm3-vl:latest",
         unload_after: bool = True,
         num_ctx: int = 8192,
+        stdout_text: str = "",
     ) -> str:
         """Look at a generated figure and judge whether it matches the request.
 
         Returns a short verdict, e.g. 'OK: correct circle with shaded region' or
         'ISSUE: the circle looks elliptical (aspect not equal); region unshaded'.
         """
+        stdout_note = ""
+        if stdout_text.strip():
+            stdout_note = (
+                "\n(5) If the figure title/labels display computed numbers, verify they match the "
+                "script's printed stdout below — if the plot shows different/hardcoded numbers, "
+                "flag ISSUE: and tell it to interpolate the variables with rf'...':\n"
+                f"{stdout_text.strip()[:400]}"
+            )
         instruction = (
             "You are a strict reviewer of a generated math/data figure. Compare the image "
-            "to the user's request and report VISUAL/PLOTTING problems only (do not invent data, "
-            "and do NOT re-check or question any numbers or math shown in the title/labels).\n"
-            "Check ONLY figure quality: (1) are the curves/shapes recognizable and complete "
+            "to the user's request and report VISUAL/PLOTTING problems (do not invent data, "
+            "and do NOT re-solve the math yourself).\n"
+            "Check figure quality: (1) are the curves/shapes recognizable and complete "
             "(e.g. a circle must be round AND fully drawn, not a half-circle unless asked)? "
             "(2) is the specific region the user asked to shade actually shaded? (3) are points/"
             "labels/legend/title present and placed as asked (not floating off the curve)? "
-            "(4) is the figure readable (sensible limits, equal aspect) and complete?\n"
+            "(4) is the figure readable (sensible limits, equal aspect) and complete?"
+            f"{stdout_note}\n"
             "Reply in two lines max. Start with 'OK:' if it looks correct, or 'ISSUE:' followed "
             "by the concrete PLOTTING problem(s) and a one-line plotting fix. Never suggest "
-            "changing a computed number — the math is already verified."
+            "re-deriving a verified stdout number."
             f"\n\nUser request: {request_text[:600]}"
         )
         payload = {

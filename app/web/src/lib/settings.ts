@@ -12,6 +12,7 @@ export interface Settings {
   searchProvider: SearchProvider
   tavilyApiKey: string
   chatLayout: 'compact' | 'wide'
+  largeFont: boolean
   ttsEnabled: boolean
   ttsVoice: string
   // Advanced gates
@@ -26,6 +27,7 @@ export const CTX_OPTIONS: ContextWindow[] = [32768, 65536, 131072]
 // 9b Qwen 3.5 build tops out reliably at 32k on this machine.
 export const MODEL_CTX_OVERRIDES: Record<string, ContextWindow> = {
   'qwen3.5:9b': 32768,
+  'isotnek/qwen3.5:9B-Unsloth-UD-Q4_K_XL': 65536,
 }
 
 /** Context options available for a model (drops anything above a hard cap). */
@@ -46,6 +48,7 @@ const MODEL_LABELS: Record<string, string> = {
   'gemma4:e4b': 'Gemma 4',
   'qwen3.5:4b': 'Qwen 3.5 4b',
   'qwen3.5:9b': 'Qwen 3.5 9b',
+  'isotnek/qwen3.5:9B-Unsloth-UD-Q4_K_XL': 'Qwen 3.5 9B (UD-Q4_K_XL)',
   'qwen35-9b-128k-iq4xs:latest': 'Qwen + LFM',
   'lfm3-vl:latest': 'LFM 3',
 }
@@ -60,6 +63,7 @@ const CURATED_LOCAL = [
   'gemma4:e4b',
   'qwen3.5:4b',
   'qwen3.5:9b',
+  'isotnek/qwen3.5:9B-Unsloth-UD-Q4_K_XL',
   'qwen35-9b-128k-iq4xs:latest',
   'lfm3-vl:latest',
 ]
@@ -136,6 +140,7 @@ export const DEFAULT_SETTINGS: Settings = {
   searchProvider: 'ddg',
   tavilyApiKey: '',
   chatLayout: 'wide',
+  largeFont: true,
   ttsEnabled: false,
   ttsVoice: 'af_bella',
   showAllModels: false,

@@ -32,10 +32,18 @@ interface SidebarProps {
   onClose: () => void
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({
+  title,
+  children,
+  className,
+}: {
+  title: string
+  children: React.ReactNode
+  className?: string
+}) {
   return (
-    <div className="space-y-3">
-      <div className="text-[0.8rem] font-semibold uppercase tracking-wider text-faint">{title}</div>
+    <div className={cn('space-y-3 rounded-2xl border border-line bg-surface2/60 p-4', className)}>
+      <div className="text-[0.78rem] font-semibold uppercase tracking-wider text-faint">{title}</div>
       {children}
     </div>
   )
@@ -239,11 +247,11 @@ export function Sidebar({
       {open && (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
       <div
-        className="pointer-events-auto flex max-h-[85vh] w-[420px] max-w-[92vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl shadow-black/40 animate-fade-up"
+        className="pointer-events-auto flex max-h-[90vh] w-[920px] max-w-[94vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl shadow-black/40 animate-fade-up"
         role="dialog"
         aria-modal="true"
       >
-        <div className="flex items-center justify-between border-b border-line bg-gradient-to-r from-brand-purple/10 to-transparent px-4 pt-4 pb-3">
+        <div className="flex items-center justify-between border-b border-line bg-gradient-to-r from-brand-purple/10 to-transparent px-6 pt-4 pb-3">
           <div className="flex items-center gap-2">
             <SettingsIcon size={16} className="text-brand-purple" />
             <span className="text-sm font-semibold text-app">Settings</span>
@@ -266,154 +274,156 @@ export function Sidebar({
           </div>
         </div>
 
-        <div className="space-y-5 overflow-y-auto px-4 pb-8 pt-4">
-          <>
-              <Section title="Voice">
-                <Select
-                  label="Voice"
-                  value={voices[settings.ttsVoice] ? settings.ttsVoice : 'af_bella'}
-                  options={Object.entries(voices).map(([value, label]) => ({ value, label }))}
-                  onChange={(v) => update('ttsVoice', v)}
-                  onTest={onTestVoice}
-                  testingValue={testingVoice ?? null}
-                />
-                {onTestVoice && (
-                  <div className="text-[0.84rem] text-faint">
-                    Open the menu and press ▶ next to any voice to hear a sample.
-                  </div>
-                )}
-                {capabilities.length > 0 && (
-                  <div className="text-[0.84rem] text-faint">
-                    Attachments: {capabilities.includes('vision') ? 'images' : ''}
-                    {capabilities.includes('vision') && capabilities.includes('audio') ? ', ' : ''}
-                    {capabilities.includes('audio') ? 'audio' : ''}
-                    {!capabilities.includes('vision') && !capabilities.includes('audio') ? 'none' : ''}
-                  </div>
-                )}
-              </Section>
+        <div className="grid grid-cols-1 gap-4 overflow-y-auto px-6 pb-6 pt-5 md:grid-cols-2">
+          <Section title="Display">
+            <Toggle
+              label="Large font"
+              checked={settings.largeFont}
+              onChange={(v) => update('largeFont', v)}
+              help="Use larger text (18px base) across the interface. Turn off for standard compact size (14px)."
+            />
+            <Toggle
+              label="Show all models"
+              checked={settings.showAllModels}
+              onChange={(v) => update('showAllModels', v)}
+              help="By default only base models are listed. Toggle on to see all custom context tags."
+            />
+            <Select
+              label="Chat width"
+              value={settings.chatLayout}
+              options={[
+                { value: 'wide', label: 'Wide' },
+                { value: 'compact', label: 'Small / Centered (Gemini)' },
+              ]}
+              onChange={(v) => update('chatLayout', v as Settings['chatLayout'])}
+            />
+          </Section>
 
-              <div className="h-px bg-surfacehover" />
+          <Section title="Voice">
+            <Select
+              label="Voice"
+              value={voices[settings.ttsVoice] ? settings.ttsVoice : 'af_bella'}
+              options={Object.entries(voices).map(([value, label]) => ({ value, label }))}
+              onChange={(v) => update('ttsVoice', v)}
+              onTest={onTestVoice}
+              testingValue={testingVoice ?? null}
+            />
+            {onTestVoice && (
+              <div className="text-[0.84rem] text-faint">
+                Open the menu and press ▶ next to any voice to hear a sample.
+              </div>
+            )}
+            {capabilities.length > 0 && (
+              <div className="text-[0.84rem] text-faint">
+                Attachments: {capabilities.includes('vision') ? 'images' : ''}
+                {capabilities.includes('vision') && capabilities.includes('audio') ? ', ' : ''}
+                {capabilities.includes('audio') ? 'audio' : ''}
+                {!capabilities.includes('vision') && !capabilities.includes('audio') ? 'none' : ''}
+              </div>
+            )}
+          </Section>
 
-              <DocumentsSection />
+          <DocumentsSection />
 
-              <div className="h-px bg-surfacehover" />
-
-              <Section title="Display">
-                <Toggle
-                  label="Show all models"
-                  checked={settings.showAllModels}
-                  onChange={(v) => update('showAllModels', v)}
-                  help="By default only base models are listed. Toggle on to see all custom context tags."
-                />
-                <Select
-                  label="Chat width"
-                  value={settings.chatLayout}
-                  options={[
-                    { value: 'wide', label: 'Wide' },
-                    { value: 'compact', label: 'Small / Centered (Gemini)' },
-                  ]}
-                  onChange={(v) => update('chatLayout', v as Settings['chatLayout'])}
-                />
-              </Section>
-
-              <div className="space-y-1.5">
-                <div className="text-sm text-soft">Temperature</div>
+          <Section title="Cloud providers">
+            <p className="text-[0.82rem] text-faint">
+              Optional cloud providers (disabled by default for 100% local operation).
+            </p>
+            <Select
+              label="Search engine"
+              value={
+                settings.searchProvider === 'tavily' && !settings.enableTavily
+                  ? 'ddg'
+                  : settings.searchProvider === 'vertex' && !settings.enableVertex
+                    ? 'ddg'
+                    : settings.searchProvider
+              }
+              options={[
+                { value: 'ddg', label: 'DuckDuckGo (free, no key)' },
+                ...(settings.enableTavily ? [{ value: 'tavily', label: 'Tavily' }] : []),
+                ...(settings.enableVertex ? [{ value: 'vertex', label: 'Google Vertex AI' }] : []),
+              ]}
+              onChange={(v) => update('searchProvider', v as SearchProvider)}
+            />
+            <Toggle
+              label="Enable Tavily search"
+              checked={settings.enableTavily}
+              onChange={(v) => update('enableTavily', v)}
+              help="Allow selecting Tavily web search (uses TAVILY_API_KEY, falls back to DuckDuckGo)."
+            />
+            {settings.enableTavily && (
+              <div className="space-y-1">
+                <div className="text-sm text-soft">Tavily API key</div>
                 <input
-                  type="range"
-                  min={0}
-                  max={2}
-                  step={0.1}
-                  value={settings.temperature}
-                  onChange={(e) => update('temperature', Number(e.target.value))}
-                  className="w-full accent-brand-blue"
+                  type="password"
+                  value={settings.tavilyApiKey}
+                  onChange={(e) => update('tavilyApiKey', e.target.value)}
+                  placeholder="tvly-…"
+                  className="w-full rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
                 />
-                <div className="text-right text-[0.84rem] text-muted">{settings.temperature.toFixed(1)}</div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <div className="text-sm text-soft">System prompt</div>
-                  <button
-                    type="button"
-                    onClick={() => update('systemPrompt', RECOMMENDED_SYSTEM_PROMPT)}
-                    className="rounded-md px-2 py-0.5 text-[0.75rem] font-medium text-brand-blue hover:bg-brand-blue/10 transition-colors"
-                    title="Replace with the recommended prompt"
-                  >
-                    Reset to recommended
-                  </button>
+                <div className="text-[0.8rem] text-faint">
+                  Optional. Used for this session; blank falls back to backend TAVILY_API_KEY, then DuckDuckGo.
                 </div>
-                <textarea
-                  value={settings.systemPrompt}
-                  onChange={(e) => update('systemPrompt', e.target.value)}
-                  rows={10}
-                  className="w-full resize-y rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
-                />
               </div>
+            )}
+            <Toggle
+              label="Enable Google Vertex AI"
+              checked={settings.enableVertex}
+              onChange={(v) => update('enableVertex', v)}
+              help="Allow selecting Vertex AI Google Search grounding and Gemini TTS voices."
+            />
+          </Section>
 
-              <div className="h-px bg-surfacehover" />
+          <Section title="Model & Prompt" className="md:col-span-2">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-sm text-soft">
+                <span>Temperature</span>
+                <span className="text-[0.84rem] text-muted">{settings.temperature.toFixed(1)}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={0.1}
+                value={settings.temperature}
+                onChange={(e) => update('temperature', Number(e.target.value))}
+                className="w-full accent-brand-blue"
+              />
+            </div>
 
-              <Section title="Cloud providers">
-                <p className="text-[0.82rem] text-faint">
-                  Optional cloud providers (disabled by default for 100% local operation).
-                </p>
-                <Select
-                  label="Search engine"
-                  value={
-                    settings.searchProvider === 'tavily' && !settings.enableTavily
-                      ? 'ddg'
-                      : settings.searchProvider === 'vertex' && !settings.enableVertex
-                        ? 'ddg'
-                        : settings.searchProvider
-                  }
-                  options={[
-                    { value: 'ddg', label: 'DuckDuckGo (free, no key)' },
-                    ...(settings.enableTavily ? [{ value: 'tavily', label: 'Tavily' }] : []),
-                    ...(settings.enableVertex ? [{ value: 'vertex', label: 'Google Vertex AI' }] : []),
-                  ]}
-                  onChange={(v) => update('searchProvider', v as SearchProvider)}
-                />
-                <Toggle
-                  label="Enable Tavily search"
-                  checked={settings.enableTavily}
-                  onChange={(v) => update('enableTavily', v)}
-                  help="Allow selecting Tavily web search (uses TAVILY_API_KEY, falls back to DuckDuckGo)."
-                />
-                {settings.enableTavily && (
-                  <div className="space-y-1">
-                    <div className="text-sm text-soft">Tavily API key</div>
-                    <input
-                      type="password"
-                      value={settings.tavilyApiKey}
-                      onChange={(e) => update('tavilyApiKey', e.target.value)}
-                      placeholder="tvly-…"
-                      className="w-full rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
-                    />
-                    <div className="text-[0.8rem] text-faint">
-                      Optional. Used for this session; blank falls back to backend TAVILY_API_KEY, then DuckDuckGo.
-                    </div>
-                  </div>
-                )}
-                <Toggle
-                  label="Enable Google Vertex AI"
-                  checked={settings.enableVertex}
-                  onChange={(v) => update('enableVertex', v)}
-                  help="Allow selecting Vertex AI Google Search grounding and Gemini TTS voices."
-                />
-              </Section>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <div className="text-sm text-soft">System prompt</div>
+                <button
+                  type="button"
+                  onClick={() => update('systemPrompt', RECOMMENDED_SYSTEM_PROMPT)}
+                  className="rounded-md px-2 py-0.5 text-[0.75rem] font-medium text-brand-blue hover:bg-brand-blue/10 transition-colors"
+                  title="Replace with the recommended prompt"
+                >
+                  Reset to recommended
+                </button>
+              </div>
+              <textarea
+                value={settings.systemPrompt}
+                onChange={(e) => update('systemPrompt', e.target.value)}
+                rows={7}
+                className="w-full resize-y rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft outline-none focus:border-brand-blue/60 focus:ring-1 focus:ring-brand-blue/30"
+              />
+            </div>
 
-              <div className="h-px bg-surfacehover" />
-
+            <div className="pt-1">
               <button
                 type="button"
                 onClick={handleUnloadAll}
                 disabled={unloadBusy}
-                className="flex w-full items-center justify-center gap-2 rounded-lg border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft hover:bg-surfacehover transition-colors disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-linestrong bg-surface2 px-3 py-2 text-sm text-soft hover:bg-surfacehover transition-colors disabled:opacity-50"
               >
                 {unloadBusy ? <Loader2 size={14} className="animate-spin" /> : <Power size={14} />}
                 Offload all Ollama models
               </button>
-              {unloadMsg && <div className="text-[0.84rem] text-muted">{unloadMsg}</div>}
-            </>
+              {unloadMsg && <div className="mt-1.5 text-[0.84rem] text-muted">{unloadMsg}</div>}
+            </div>
+          </Section>
         </div>
       </div>
       </div>

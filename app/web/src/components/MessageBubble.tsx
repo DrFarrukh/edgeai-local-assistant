@@ -1,10 +1,11 @@
-import { Volume2, Loader2, AudioLines, Globe } from 'lucide-react'
+import { useState } from 'react'
+import { Volume2, Loader2, AudioLines, Globe, Terminal, ChevronDown, ChevronRight, CheckCircle2, AlertCircle } from 'lucide-react'
 import { Markdown } from './Markdown'
 import { ThinkingPanel } from './ThinkingPanel'
 import { WeatherCard } from './WeatherCard'
 import { PlotCard, type PlotFigure } from './PlotCard'
 import { base64ToDataUrl, formatStats } from '../lib/utils'
-import type { GenerationStats, ImageResult, Source, WeatherData, MathResult } from '../lib/types'
+import type { GenerationStats, ImageResult, Source, WeatherData, MathResult, CodeExecItem } from '../lib/types'
 
 export interface UIMessage {
   id: string
@@ -21,6 +22,7 @@ export interface UIMessage {
   weather?: WeatherData
   plot?: PlotFigure
   math?: MathResult
+  codeExecs?: CodeExecItem[]
   plotCheck?: string
   plan?: string
   stats?: GenerationStats
@@ -60,8 +62,8 @@ export function MessageBubble({
       <div className="flex justify-end animate-fade-up">
         <div className="max-w-[80%] rounded-[1.4rem] rounded-tr-md bg-surfacehover px-5 py-3">
           {message.content ? (
-            <div className="whitespace-pre-wrap break-words text-[1rem] leading-relaxed text-app">
-              {message.content}
+            <div className="user-md text-app">
+              <Markdown>{dedentPromptProse(message.content)}</Markdown>
             </div>
           ) : (
             <div className="text-sm italic text-muted">(attachment only)</div>
@@ -121,6 +123,14 @@ export function MessageBubble({
         <div className="my-3 rounded-2xl border border-line bg-surface2 px-4 py-3">
           <div className="mb-1 text-[0.75rem] font-semibold uppercase tracking-wide text-faint">Result</div>
           <Markdown>{message.math.latex.map((l) => `$$${l}$$`).join('\n\n')}</Markdown>
+        </div>
+      )}
+
+      {message.codeExecs && message.codeExecs.length > 0 && (
+        <div className="my-2.5 space-y-2">
+          {message.codeExecs.map((item) => (
+            <CodeExecCell key={item.id} item={item} />
+          ))}
         </div>
       )}
 
@@ -200,6 +210,92 @@ export function MessageBubble({
           )}
           {message.stats && (
             <span className="text-[0.82rem] text-faint">{formatStats(message.stats, contextWindow)}</span>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Strip 4-space Markdown indented-code prefixes on pasted prose outside fenced code blocks. */
+function dedentPromptProse(text: string): string {
+  let inFence = false
+  return text
+    .split('\n')
+    .map((line) => {
+      if (line.trimStart().startsWith('```')) {
+        inFence = !inFence
+        return line
+      }
+      if (inFence) return line
+      return line.replace(/^[ ]{4,}/, '')
+    })
+    .join('\n')
+}
+
+/** Jupyter-cell-style Python execution card showing code and stdout/stderr. */
+function CodeExecCell({ item }: { item: CodeExecItem }) {
+  const [expanded, setExpanded] = useState(true)
+  const isRunning = item.status === 'running'
+  const isError = item.status === 'error'
+
+  return (
+    <div className="overflow-hidden rounded-2xl border border-line bg-surface2/80 text-sm">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left hover:bg-surfacehover/60 transition-colors"
+      >
+        <div className="flex items-center gap-2">
+          {expanded ? <ChevronDown size={14} className="text-muted" /> : <ChevronRight size={14} className="text-muted" />}
+          <Terminal size={14} className="text-brand-blue" />
+          <span className="font-mono text-[0.78rem] font-semibold text-soft">Python</span>
+        </div>
+        <div className="flex items-center gap-1.5 text-[0.76rem]">
+          {isRunning && (
+            <span className="inline-flex items-center gap-1 text-brand-blue">
+              <Loader2 size={13} className="animate-spin" />
+              Running…
+            </span>
+          )}
+          {item.status === 'ok' && (
+            <span className="inline-flex items-center gap-1 text-emerald-400">
+              <CheckCircle2 size={13} />
+              Executed
+            </span>
+          )}
+          {isError && (
+            <span className="inline-flex items-center gap-1 text-red-400">
+              <AlertCircle size={13} />
+              Error
+            </span>
+          )}
+        </div>
+      </button>
+
+      {expanded && (
+        <div className="border-t border-line">
+          <pre className="max-h-60 overflow-auto bg-surface/60 px-3.5 py-2.5 font-mono text-[0.8rem] leading-relaxed text-soft">
+            <code>{item.code}</code>
+          </pre>
+          {(item.output || item.error || isRunning) && (
+            <div className="border-t border-line bg-appbg/50 px-3.5 py-2.5">
+              <div className="mb-1 text-[0.7rem] font-semibold uppercase tracking-wider text-faint">
+                {isError ? 'Error' : 'Output'}
+              </div>
+              {isRunning && !item.output && !item.error ? (
+                <div className="text-[0.8rem] italic text-muted">Executing Python script…</div>
+              ) : (
+                <pre
+                  className={
+                    'max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[0.8rem] leading-relaxed ' +
+                    (isError ? 'text-red-400' : 'text-app')
+                  }
+                >
+                  {item.error ? (item.output ? `${item.output}\n${item.error}` : item.error) : item.output}
+                </pre>
+              )}
+            </div>
           )}
         </div>
       )}

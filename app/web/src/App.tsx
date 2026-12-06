@@ -35,6 +35,7 @@ import type {
   Source,
   WeatherData,
   MathResult,
+  CodeExecItem,
 } from './lib/types'
 import type { PlotFigure } from './components/PlotCard'
 import {
@@ -134,6 +135,9 @@ export default function App() {
     root.classList.toggle('light', theme === 'light')
     localStorage.setItem('local-llm-theme', theme)
   }, [theme])
+  useEffect(() => {
+    document.documentElement.classList.toggle('large-font', settings.largeFont)
+  }, [settings.largeFont])
   const toggleTheme = useCallback(() => setTheme((t) => (t === 'dark' ? 'light' : 'dark')), [])
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -175,6 +179,7 @@ export default function App() {
   const [liveWeather, setLiveWeather] = useState<WeatherData | null>(null)
   const [livePlot, setLivePlot] = useState<PlotFigure | null>(null)
   const [liveMath, setLiveMath] = useState<MathResult | null>(null)
+  const [liveCodeExecs, setLiveCodeExecs] = useState<CodeExecItem[]>([])
   const [livePlotCheck, setLivePlotCheck] = useState<string>('')
   const [livePlan, setLivePlan] = useState<string>('')
   const [lastCtxUsed, setLastCtxUsed] = useState(0)
@@ -225,6 +230,7 @@ export default function App() {
       setLiveWeather(null)
       setLivePlot(null)
       setLiveMath(null)
+      setLiveCodeExecs([])
       setLivePlotCheck('')
       setLivePlan('')
     }
@@ -581,6 +587,7 @@ export default function App() {
       setLiveWeather(null)
       setLivePlot(null)
       setLiveMath(null)
+      setLiveCodeExecs([])
       setLivePlotCheck('')
       setLivePlan('')
       setSidebarOpen(false)
@@ -614,6 +621,7 @@ export default function App() {
       let weather: WeatherData | undefined
       let plot: PlotFigure | undefined
       let mathResult: MathResult | undefined
+      let codeExecs: CodeExecItem[] = []
       let plotCheck = ''
       let plan = ''
       let stats: GenerationStats | undefined
@@ -656,6 +664,14 @@ export default function App() {
             } else if ('math' in chunk) {
               mathResult = chunk.math
               setLiveMath(chunk.math)
+            } else if ('code_exec' in chunk) {
+              const item = chunk.code_exec
+              const idx = codeExecs.findIndex((c) => c.id === item.id)
+              codeExecs =
+                idx >= 0
+                  ? codeExecs.map((c, i) => (i === idx ? item : c))
+                  : [...codeExecs, item]
+              setLiveCodeExecs(codeExecs)
             } else if ('plot_check' in chunk) {
               plotCheck = chunk.plot_check
               setLivePlotCheck(chunk.plot_check)
@@ -738,6 +754,7 @@ export default function App() {
           weather: weather,
           plot: plot,
           math: mathResult,
+          codeExecs: codeExecs.length ? codeExecs : undefined,
           plotCheck: plotCheck || undefined,
           plan: plan || undefined,
           stats,
@@ -750,6 +767,7 @@ export default function App() {
         setLiveWeather(null)
         setLivePlot(null)
         setLiveMath(null)
+        setLiveCodeExecs([])
         setLivePlotCheck('')
         setLivePlan('')
         setLiveImages([])
@@ -1008,6 +1026,7 @@ export default function App() {
         weather: liveWeather ?? undefined,
         plot: livePlot ?? undefined,
         math: liveMath ?? undefined,
+        codeExecs: liveCodeExecs.length ? liveCodeExecs : undefined,
         plotCheck: livePlotCheck || undefined,
         plan: livePlan || undefined,
       }
@@ -1040,6 +1059,7 @@ export default function App() {
       />
       <ChatsPanel
         open={chatsOpen}
+        onOpen={() => setChatsOpenPersist(true)}
         onClose={() => setChatsOpenPersist(false)}
         conversations={conversations}
         currentId={currentId}
@@ -1072,7 +1092,7 @@ export default function App() {
               {!chatsOpen && (
                 <button
                   onClick={() => setChatsOpenPersist(true)}
-                  className="flex items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3 py-1.5 text-[0.88rem] font-medium text-soft shadow-sm hover:bg-surfacehover transition-colors"
+                  className="lg:hidden flex items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3 py-1.5 text-[0.88rem] font-medium text-soft shadow-sm hover:bg-surfacehover transition-colors"
                   title="Show chats"
                 >
                   <Menu size={16} />

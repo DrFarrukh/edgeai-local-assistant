@@ -46,14 +46,15 @@ export function Markdown({
   streaming?: boolean
   images?: ImageResult[]
 }) {
-  const blocks = useMemo(() => splitBlocks(children), [children])
+  const normalized = useMemo(() => normalizeMathDelimiters(children), [children])
+  const blocks = useMemo(() => splitBlocks(normalized), [normalized])
   const imgs = (images ?? []).slice(0, 5)
 
   // Streaming: render as one chunk so partial markdown doesn't break apart.
   if (streaming || !imgs.length || blocks.length <= 1) {
     return (
       <div className={streaming ? 'md-body streaming-cursor' : 'md-body'}>
-        <MdChunk text={children} />
+        <MdChunk text={normalized} />
         {!streaming && imgs.length > 0 && <ImageRow images={imgs} />}
       </div>
     )
@@ -179,4 +180,18 @@ function splitBlocks(md: string): string[] {
   }
   flush()
   return blocks.length ? blocks : [md]
+}
+
+/** Convert \(...\) and \[...\] LaTeX delimiters to $...$ and $$...$$ outside code blocks. */
+function normalizeMathDelimiters(md: string): string {
+  // Split on fenced code blocks or inline code spans so code stays untouched.
+  const parts = md.split(/(```[\s\S]*?```|`[^`\n]+`)/g)
+  return parts
+    .map((part, i) => {
+      if (i % 2 === 1) return part
+      return part
+        .replace(/\\\[([\s\S]+?)\\\]/g, (_m, inner) => `$$${inner}$$`)
+        .replace(/\\\((.+?)\\\)/g, (_m, inner) => `$${inner}$`)
+    })
+    .join('')
 }

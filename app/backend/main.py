@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from typing import Dict
+import uuid
 
 from fastapi import FastAPI, HTTPException, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -937,7 +938,10 @@ async def chat(request: ChatRequest):
                 "otherwise, do NOT paste code/scripts."
                 "\n- VERIFIED RESULTS ARE FINAL: once a tool returns a numeric/LaTeX result, copy it "
                 "verbatim into your answer. If `run_code` returns an error, you MUST fix the code and "
-                "re-run it — NEVER fabricate, estimate, or assume outputs from a failed run. If you later "
+                "re-run it — NEVER fabricate, estimate, or assume outputs from a failed run. "
+                "When putting computed values into matplotlib titles/labels, ALWAYS interpolate the "
+                "Python variables using raw f-strings (`rf'...'`) or plain f-strings (`f'...'`) — "
+                "NEVER hardcode or estimate numbers into titles, tables, or text. If you later "
                 "fix a plot, change ONLY the figure — never re-derive or alter the verified number (even if a figure review flags an issue)."
             ).strip()
 
@@ -1304,9 +1308,27 @@ async def chat(request: ChatRequest):
                         _push_tool_result(fn_name, tool_text)
 
                     elif fn_name == "run_code":
+                        exec_id = uuid.uuid4().hex[:8]
+                        code_str = str(args.get("code") or "")
                         try:
                             yield json.dumps({"search_status": "Running code…"}) + "\n"
-                            res = run_python(str(args.get("code") or ""))
+                            yield json.dumps({
+                                "code_exec": {
+                                    "id": exec_id,
+                                    "status": "running",
+                                    "code": code_str,
+                                }
+                            }) + "\n"
+                            res = run_python(code_str)
+                            yield json.dumps({
+                                "code_exec": {
+                                    "id": exec_id,
+                                    "status": "error" if res.get("error") else "ok",
+                                    "code": code_str,
+                                    "output": res.get("output") or "",
+                                    "error": res.get("error") or "",
+                                }
+                            }) + "\n"
                             latex = res.get("latex") or []
                             if latex:
                                 yield json.dumps({"math": {"latex": latex, "plain": res.get("output") or ""}}) + "\n"
@@ -1336,6 +1358,7 @@ async def chat(request: ChatRequest):
                                             vision_model=request.model,
                                             unload_after=False,
                                             num_ctx=request.context_window,
+                                            stdout_text=res.get("output") or "",
                                         )
                                         if verdict:
                                             yield json.dumps({"plot_check": verdict}) + "\n"
@@ -1365,11 +1388,15 @@ async def chat(request: ChatRequest):
                                     "Remember: the user asked for the script/code, so include the complete fenced ```python code block in your final reply."
                                 )
                             if res.get("output"):
-                                parts.append("Output:\n" + res["output"])
+                                parts.append(
+                                    "Printed stdout (use THESE exact computed values in your final answer "
+                                    "and plot titles — never hardcode or reuse earlier guesses):\n"
+                                    + res["output"]
+                                )
                             if res.get("error"):
                                 parts.append(
                                     "EXECUTION FAILED — NO PLOT WAS GENERATED.\nError: " + res["error"]
-                                    + "\nFix the error (for matplotlib titles/labels, use plain text or raw strings r'...' instead of backslashes inside f-strings) and call `run_code` again. NEVER fabricate outputs or claim a plot was displayed."
+                                    + "\nFix the error (for matplotlib titles/labels with variables, use raw f-strings rf'...' or plain text f-strings f'...' — NEVER drop variable interpolation or hardcode numbers in r'...') and call `run_code` again. NEVER fabricate outputs or claim a plot was displayed."
                                 )
                             tool_text = "\n".join(parts) or "Code produced no output."
                             logger.info("run_code ok=%s err=%s out=%s", res.get("ok"), res.get("error"), (res.get("output") or "")[:200])

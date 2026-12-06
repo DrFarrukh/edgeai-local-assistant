@@ -103,6 +103,16 @@ export interface MathChunk {
 export interface PlotCheckChunk {
   plot_check: string
 }
+export interface CodeExecItem {
+  id: string
+  status: 'running' | 'ok' | 'error'
+  code: string
+  output?: string
+  error?: string
+}
+export interface CodeExecChunk {
+  code_exec: CodeExecItem
+}
 export interface PlanChunk {
   plan: string
 }
@@ -136,6 +146,7 @@ export type ChatChunk =
   | PlotChunk
   | MathChunk
   | PlotCheckChunk
+  | CodeExecChunk
   | PlanChunk
   | SearchErrorChunk
   | ErrorChunk

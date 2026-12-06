@@ -1,10 +1,21 @@
 import { useState } from 'react'
-import { Plus, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings as SettingsIcon } from 'lucide-react'
+import {
+  Plus,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings as SettingsIcon,
+  SquarePen,
+  MessageSquare,
+} from 'lucide-react'
 import type { Conversation } from '../lib/history'
 import { cn } from '../lib/utils'
 
 interface Props {
   open: boolean
+  onOpen: () => void
   onClose: () => void
   conversations: Conversation[]
   currentId: string | null
@@ -29,6 +40,7 @@ const BUCKET_ORDER = ['Today', 'Previous 7 Days', 'Previous 30 Days', 'Older']
 /** DeepSeek-style chat history panel, grouped by recency, with a Gemini feel. */
 export function ChatsPanel({
   open,
+  onOpen,
   onClose,
   conversations,
   currentId,
@@ -55,13 +67,57 @@ export function ChatsPanel({
       {open && <div className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px] lg:hidden" onClick={onClose} />}
       <aside
         className={cn(
-          // Desktop: docked column in normal flow. Mobile: slide-over overlay.
-          'z-40 flex w-[280px] max-w-[88vw] flex-col overflow-hidden rounded-3xl border border-line bg-surface/95 backdrop-blur-xl transition-transform',
+          // Desktop: docked column in normal flow (full 280px when open, slim 58px Gemini-style icon rail when collapsed).
+          // Mobile: slide-over overlay.
+          'z-40 flex flex-col overflow-hidden rounded-3xl border border-line bg-surface/95 backdrop-blur-xl transition-[width,transform] duration-200',
           'lg:static lg:h-[calc(100vh-1.25rem)] lg:mb-2 lg:mt-2 lg:ml-2 lg:shrink-0 lg:shadow-sm',
-          'max-lg:fixed max-lg:bottom-3 max-lg:left-3 max-lg:top-3 max-lg:shadow-2xl max-lg:shadow-black/25',
-          open ? 'translate-x-0' : 'max-lg:-translate-x-[calc(100%+1rem)] max-lg:pointer-events-none lg:hidden',
+          open ? 'lg:w-[280px]' : 'lg:w-[58px]',
+          'max-lg:fixed max-lg:bottom-3 max-lg:left-3 max-lg:top-3 max-lg:w-[280px] max-lg:max-w-[88vw] max-lg:shadow-2xl max-lg:shadow-black/25',
+          open ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-[calc(100%+1rem)] max-lg:pointer-events-none',
         )}
       >
+        {!open ? (
+          /* Collapsed Gemini-style icon rail (desktop) */
+          <div className="hidden lg:flex lg:h-full lg:flex-col lg:items-center lg:py-3.5">
+            <button
+              onClick={onOpen}
+              className="flex h-10 w-10 items-center justify-center rounded-full text-soft hover:bg-surfacehover transition-colors"
+              title="Expand sidebar"
+            >
+              <PanelLeftOpen size={18} />
+            </button>
+
+            <div className="mt-3 flex flex-col items-center gap-2">
+              <button
+                onClick={onNewChat}
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-surface2 text-app hover:bg-surfacehover transition-colors"
+                title="New chat"
+              >
+                <SquarePen size={17} />
+              </button>
+              <button
+                onClick={onOpen}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-muted hover:bg-surfacehover hover:text-app transition-colors"
+                title="Chats"
+              >
+                <MessageSquare size={17} />
+              </button>
+            </div>
+
+            {onOpenSettings && (
+              <div className="mt-auto">
+                <button
+                  onClick={onOpenSettings}
+                  className="flex h-10 w-10 items-center justify-center rounded-full text-muted hover:bg-surfacehover hover:text-app transition-colors"
+                  title="Settings"
+                >
+                  <SettingsIcon size={18} />
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+        <>
         {/* Brand header */}
         <div className="flex items-center justify-between px-4 pb-1 pt-3.5">
           <span className="flex items-center gap-1.5 text-[1.02rem] font-semibold text-app">
@@ -193,6 +249,8 @@ export function ChatsPanel({
               Settings
             </button>
           </div>
+        )}
+        </>
         )}
       </aside>
     </>
