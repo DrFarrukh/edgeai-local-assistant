@@ -1140,7 +1140,7 @@ export default function App() {
                   setRefsOpen((v) => !v)
                 }}
                 className="rounded-full border border-line bg-surface/90 p-2 text-muted shadow-sm backdrop-blur hover:bg-surfacehover hover:text-app transition-colors"
-                title="Documents (RAG) & References"
+                title="Attachments & References"
               >
                 <FileText size={16} />
               </button>

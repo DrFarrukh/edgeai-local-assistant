@@ -117,6 +117,10 @@ export function Composer({
       }
       if (!isAudio) att.preview = URL.createObjectURL(file)
       next.push(att)
+      // Also register image/audio in the current chat's Attachments + Library.
+      void uploadRagDocument(file, chatId)
+        .then(() => onDocumentUploaded?.())
+        .catch(() => {})
     }
     if (next.length) setAttachments((prev) => [...prev, ...next])
   }

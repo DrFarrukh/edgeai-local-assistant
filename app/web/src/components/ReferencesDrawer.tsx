@@ -103,7 +103,7 @@ export function ReferencesDrawer({
               }`}
             >
               <FileText size={13} className={tab === 'documents' ? 'text-brand-purple' : ''} />
-              Documents{docs.length > 0 ? ` (${docs.length})` : ''}
+              Attachments{docs.length > 0 ? ` (${docs.length})` : ''}
             </button>
           </div>
           <button

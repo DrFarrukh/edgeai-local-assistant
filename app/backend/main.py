@@ -427,12 +427,17 @@ async def rag_upload(file: UploadFile = File(...), chat_id: Optional[str] = Form
         low = filename.lower()
         if low.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
             b64 = base64.b64encode(data).decode("ascii")
-            extracted = await ollama.extract_image_text(
-                [b64],
-                "Extract all text, labels, numbers, equations, and visual details from this image.",
-                vision_model="lfm3-vl:latest",
-            )
-            if not extracted.strip():
+            img_key = _image_key(b64)
+            extracted = await asyncio.to_thread(rag.get_image_cache, img_key)
+            if not extracted:
+                extracted = await ollama.describe_images(
+                    [b64],
+                    user_prompt="Extract all text, labels, numbers, equations, and visual details from this image.",
+                    vision_model="qwen3.5:4b",
+                )
+                if extracted and extracted.strip():
+                    await asyncio.to_thread(rag.set_image_cache, img_key, extracted, "qwen3.5:4b")
+            if not (extracted or "").strip():
                 raise HTTPException(status_code=400, detail="Could not extract description from image")
             return await asyncio.to_thread(
                 rag.add_text_document, filename, extracted, "image", sha, None, chat_id, len(data)
