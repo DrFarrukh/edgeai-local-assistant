@@ -386,6 +386,23 @@ def list_documents(chat_id: Optional[str] = None) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def get_document(doc_id: str) -> Optional[Dict[str, Any]]:
+    """Return document metadata and reconstructed extracted text."""
+    init_db()
+    with connection() as db:
+        doc = db.execute("SELECT * FROM documents WHERE id=? LIMIT 1", (doc_id,)).fetchone()
+        if not doc:
+            return None
+        rows = db.execute(
+            "SELECT text FROM chunks WHERE document_id=? ORDER BY ordinal ASC",
+            (doc_id,),
+        ).fetchall()
+    d = dict(doc)
+    d["chunks"] = len(rows)
+    d["text"] = "\n\n".join(r["text"] for r in rows)
+    return d
+
+
 def delete_document(doc_id: str) -> None:
     with connection() as db:
         ids = [r["id"] for r in db.execute("SELECT id FROM chunks WHERE document_id=?", (doc_id,))]

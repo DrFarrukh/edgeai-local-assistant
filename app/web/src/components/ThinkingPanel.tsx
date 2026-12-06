@@ -59,6 +59,11 @@ export function ThinkingPanel({
     if (el) el.scrollTop = el.scrollHeight
   }, [previewThought])
 
+  // Auto-collapse once thinking/reading finishes so the response stays clean.
+  useEffect(() => {
+    if (!active) setOpen(false)
+  }, [active])
+
   // Live timer while active; freeze at the final value when done.
   useEffect(() => {
     if (!active) return
@@ -123,7 +128,7 @@ export function ThinkingPanel({
       )}
 
       {open && hasContent && (
-        <div className="mt-2 ml-1 max-h-[50vh] overflow-y-auto animate-fade-up border-l-2 border-line pl-3 space-y-2">
+        <div className="mt-2 ml-1 max-h-[34vh] overflow-y-auto animate-fade-up border-l-2 border-line pl-3 space-y-1.5">
           {items.map((item, i) =>
             item.kind === 'step' ? (
               <SearchLine
@@ -134,7 +139,7 @@ export function ThinkingPanel({
             ) : (
               <div
                 key={`thought-${i}`}
-                className="text-[0.86rem] leading-relaxed text-soft opacity-90"
+                className="text-[0.8rem] leading-relaxed text-muted"
               >
                 <Markdown>{item.text}</Markdown>
               </div>

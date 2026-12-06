@@ -280,6 +280,14 @@ export async function detachRagDocument(chatId: string, documentId: string): Pro
   await json<{ ok: boolean }>(await fetch(`${API_BASE}/rag/detach${qs}`, { method: 'DELETE' }))
 }
 
+export interface RagDocumentDetail extends RagDocument {
+  text: string
+}
+
+export async function fetchRagDocument(id: string): Promise<RagDocumentDetail> {
+  return json<RagDocumentDetail>(await fetch(`${API_BASE}/rag/documents/${encodeURIComponent(id)}`))
+}
+
 export async function deleteRagDocument(id: string): Promise<void> {
   await json<{ ok: boolean }>(await fetch(`${API_BASE}/rag/documents/${id}`, { method: 'DELETE' }))
 }

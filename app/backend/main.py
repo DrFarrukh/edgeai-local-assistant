@@ -484,6 +484,14 @@ async def rag_detach(chat_id: str, document_id: str):
     return {"ok": True}
 
 
+@app.get("/rag/documents/{doc_id}")
+async def rag_get(doc_id: str):
+    doc = await asyncio.to_thread(rag.get_document, doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return doc
+
+
 @app.delete("/rag/documents/{doc_id}")
 async def rag_delete(doc_id: str):
     await asyncio.to_thread(rag.delete_document, doc_id)

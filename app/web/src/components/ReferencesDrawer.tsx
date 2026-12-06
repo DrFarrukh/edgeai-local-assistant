@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { X, Globe, Link2, FileText, Plus, Loader2, Library, AlertCircle } from 'lucide-react'
+import { DocumentPreviewModal } from './DocumentPreviewModal'
 import type { Source, UploadJob } from '../lib/types'
 import {
   detachRagDocument,
@@ -35,6 +36,7 @@ export function ReferencesDrawer({
   uploadJobs = [],
 }: Props) {
   const [docs, setDocs] = useState<RagDocument[]>([])
+  const [previewDocId, setPreviewDocId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const refreshDocs = () => {
@@ -181,12 +183,17 @@ export function ReferencesDrawer({
                   {docs.map((d) => (
                     <div
                       key={d.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface2 px-3 py-2 text-[0.82rem] text-soft"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface2 px-3 py-2 text-[0.82rem] text-soft hover:border-brand-purple/40 transition-colors"
                     >
-                      <span className="truncate" title={d.name}>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewDocId(d.id)}
+                        className="min-w-0 flex-1 truncate text-left hover:text-app"
+                        title={`Click to view extracted text: ${d.name}`}
+                      >
                         {d.name}
                         <span className="text-faint"> · {d.chunks ?? '?'} chunks</span>
-                      </span>
+                      </button>
                       <button
                         onClick={() => onDetach(d.id)}
                         className="shrink-0 rounded p-1 text-muted hover:bg-surfacehover hover:text-app"
@@ -231,6 +238,7 @@ export function ReferencesDrawer({
           )}
         </div>
       </aside>
+      <DocumentPreviewModal docId={previewDocId} onClose={() => setPreviewDocId(null)} />
     </>
   )
 }
