@@ -1137,11 +1137,9 @@ async def chat(request: ChatRequest):
                             live_ctx = exact
                             yield json.dumps({"ctx_used": live_ctx}) + "\n"
                         continue
-                    # Buffer content chunks; only stream them if this round turns
-                    # out to be the final answer (avoids duplicated preamble when
-                    # the model then makes a tool call and restates itself).
-                    if msg.get("content"):
-                        continue
+                    # Stream content chunks live to the client; if this round ends up
+                    # making tool calls or requiring post-processing/retry, we emit
+                    # a `replace_content` event to clean up or replace it.
                     yield json.dumps(chunk) + "\n"
 
                 made_tool_calls = bool(pending_tool_calls) and round_idx < max_rounds - 1
@@ -1195,6 +1193,12 @@ async def chat(request: ChatRequest):
                     # or only wrote prose like "The figure is displayed"), force one tool retry.
                     if not plot_done and wants_plot and not plot_forced_retry and round_idx < max_rounds - 1 and tools:
                         plot_forced_retry = True
+                        if assistant_content:
+                            yield json.dumps({
+                                "message": {"role": "assistant", "content": ""},
+                                "replace_content": True,
+                                "done": False,
+                            }) + "\n"
                         loop_messages.append({"role": "assistant", "content": assistant_content})
                         loop_messages.append({
                             "role": "user",
@@ -1216,11 +1220,22 @@ async def chat(request: ChatRequest):
                             "",
                             final_text,
                         ).strip()
-                    yield json.dumps({"message": {"role": "assistant", "content": final_text}, "done": False}) + "\n"
+                    if final_text != assistant_content or not assistant_content:
+                        yield json.dumps({
+                            "message": {"role": "assistant", "content": final_text},
+                            "replace_content": True,
+                            "done": False,
+                        }) + "\n"
                     if done_chunk is not None:
                         yield json.dumps(done_chunk) + "\n"
                 else:
                     # This round only called tools; drop its preamble prose.
+                    if assistant_content:
+                        yield json.dumps({
+                            "message": {"role": "assistant", "content": ""},
+                            "replace_content": True,
+                            "done": False,
+                        }) + "\n"
                     assistant_content = ""
                 if not pending_tool_calls or round_idx >= max_rounds - 1:
                     break

@@ -730,7 +730,11 @@ export default function App() {
                 appendTraceThought(msg.thinking)
                 setLastCtxUsed((c) => c + 1)
               }
-              if (msg.content) {
+              if (chunk.replace_content) {
+                accumulator = msg.content ?? ''
+                if (accumulator && thinkingAcc && !thinkEnd) thinkEnd = performance.now()
+                setLiveContent(accumulator)
+              } else if (msg.content) {
                 if (!thinkStart) thinkStart = performance.now()
                 if (thinkingAcc && !thinkEnd) thinkEnd = performance.now()
                 accumulator += msg.content

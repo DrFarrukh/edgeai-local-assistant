@@ -18,6 +18,41 @@ interface ThinkingPanelProps {
   defaultOpen?: boolean
 }
 
+/** A single thinking block inside the timeline; auto-collapses once a later step arrives. */
+function ThoughtBlock({ text, hasLaterItem }: { text: string; hasLaterItem: boolean }) {
+  const [expanded, setExpanded] = useState(!hasLaterItem)
+
+  useEffect(() => {
+    if (hasLaterItem) setExpanded(false)
+  }, [hasLaterItem])
+
+  const firstLine = text.trim().split('\n')[0]?.replace(/^[#*\-\s]+/, '').trim() || 'Thought'
+
+  return (
+    <div className="my-0.5">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="inline-flex max-w-full items-center gap-1.5 rounded py-0.5 text-[0.76rem] text-faint hover:text-muted transition-colors"
+      >
+        <ChevronDown
+          size={12}
+          className={cn('shrink-0 transition-transform', !expanded && '-rotate-90')}
+        />
+        <span className="font-medium shrink-0">Thought</span>
+        {!expanded && (
+          <span className="truncate text-faint/80">— {firstLine}</span>
+        )}
+      </button>
+      {expanded && (
+        <div className="mt-1 pl-4 text-[0.8rem] leading-relaxed text-muted">
+          <Markdown>{text}</Markdown>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** ChatGPT-style status: a single live shimmer header with timer, collapsing to "Worked for Ns" when done.
  *  Expands into a single-rail chronological timeline of interleaved steps and thoughts. */
 export function ThinkingPanel({
@@ -150,12 +185,11 @@ export function ThinkingPanel({
                 active={active && i === lastStepIdx}
               />
             ) : (
-              <div
+              <ThoughtBlock
                 key={`thought-${i}`}
-                className="text-[0.8rem] leading-relaxed text-muted"
-              >
-                <Markdown>{item.text}</Markdown>
-              </div>
+                text={item.text}
+                hasLaterItem={i < items.length - 1}
+              />
             ),
           )}
         </div>

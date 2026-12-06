@@ -134,6 +134,7 @@ export interface MessageChunk {
     thinking?: string
     tool_calls?: unknown[]
   }
+  replace_content?: boolean
   done?: boolean
   total_duration?: number
   load_duration?: number
