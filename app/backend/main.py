@@ -674,8 +674,7 @@ RUN_CODE_TOOL = {
             "computed numbers or rounded values you need for your final answer to stdout. If the code creates a "
             "matplotlib figure, it is shown to the user automatically (no need to save files). "
             "Plotting tips: draw the FULL curve (e.g. both semicircles for a circle), use "
-            "plt.gca().set_aspect('equal') for geometry, NEVER use sharex=True when subplots have different "
-            "x-units (e.g. time vs frequency), set sensible xlim/ylim around the region of interest "
+            "plt.gca().set_aspect('equal') for geometry, set sensible xlim/ylim around the region of interest "
             "(for unbounded curves like parabolas, clip ylim just past the vertex/intersections so "
             "the bounded region isn't squashed), and annotate points with their coordinates. No network/file access."
         ),
