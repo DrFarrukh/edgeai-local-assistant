@@ -1011,6 +1011,7 @@ async def chat(request: ChatRequest):
                 except Exception as exc:  # pragma: no cover
                     logger.warning("Deterministic math failed: %s", exc)
             empty_content_retried = False
+            plot_forced_retry = False
             force_no_think = False
             last_thinking = ""
             for round_idx in range(max_rounds):
@@ -1077,7 +1078,8 @@ async def chat(request: ChatRequest):
                     # Fallback: if the user asked for a plot and the model wrote a
                     # matplotlib script in its answer without calling run_code, run it
                     # before emitting final_text so we know whether a plot actually rendered.
-                    if not plot_done and re.search(r"\b(plot|graph|visuali[sz]e|shade|draw|chart)\b", (last_user_message or "").lower()):
+                    wants_plot = bool(re.search(r"\b(plot|graph|visuali[sz]e|shade|draw|chart)\b", (last_user_message or "").lower()))
+                    if not plot_done and wants_plot:
                         for m in re.finditer(r"```(?:python|py)?\s*\n([\s\S]*?)```", assistant_content):
                             code_block = m.group(1).strip()
                             if re.search(r"\b(matplotlib|plt\.)", code_block):
@@ -1096,6 +1098,20 @@ async def chat(request: ChatRequest):
                                         break
                                 except Exception as exc:
                                     logger.warning("Fallback matplotlib execution failed: %s", exc)
+                    # If a plot was requested and STILL not rendered (model skipped run_code
+                    # or only wrote prose like "The figure is displayed"), force one tool retry.
+                    if not plot_done and wants_plot and not plot_forced_retry and round_idx < max_rounds - 1 and tools:
+                        plot_forced_retry = True
+                        loop_messages.append({"role": "assistant", "content": assistant_content})
+                        loop_messages.append({
+                            "role": "user",
+                            "content": (
+                                "No plot was rendered because you did not execute `run_code`. "
+                                "Call `run_code` right now with complete Python/matplotlib code, "
+                                "print any computed numbers to stdout, and then answer from the printed output."
+                            ),
+                        })
+                        continue
                     # Final answer: clean it (drop code dumps unless the user asked
                     # for code, and strip fake "plot is displayed" claims when no plot rendered).
                     final_text = assistant_content
@@ -1103,7 +1119,7 @@ async def chat(request: ChatRequest):
                         final_text = _strip_code(final_text)
                     if not plot_done:
                         final_text = re.sub(
-                            r"(?im)^\s*\(?The\s+(?:[\w-]+\s+){0,4}(?:plot|figure|graph|chart)\b[^\n]*?\b(?:displayed|shown|rendered|visible)\b[^\n]*?(?:above|below|here)\.?\)?\s*$\n?",
+                            r"(?im)^\s*\(?The\s+(?:[\w-]+\s+){0,4}(?:plot|figure|graph|chart)\b[^\n]*?\b(?:displayed|shown|rendered|visible)\b[^\n]*$\n?",
                             "",
                             final_text,
                         ).strip()
