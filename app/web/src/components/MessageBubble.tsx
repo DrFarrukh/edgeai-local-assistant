@@ -107,6 +107,7 @@ export function MessageBubble({
           steps={steps}
           thinking={message.thinking ?? ''}
           active={!!streaming}
+          contentStarted={!!message.content}
           seconds={message.thinkingSeconds}
         />
       )}

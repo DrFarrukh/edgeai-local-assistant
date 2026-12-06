@@ -13,6 +13,7 @@ interface ThinkingPanelProps {
   steps: string[]
   thinking: string
   active: boolean
+  contentStarted?: boolean
   seconds?: number
   defaultOpen?: boolean
 }
@@ -24,12 +25,14 @@ export function ThinkingPanel({
   steps,
   thinking,
   active,
+  contentStarted = false,
   seconds,
   defaultOpen = false,
 }: ThinkingPanelProps) {
   const [open, setOpen] = useState(defaultOpen)
   const [elapsed, setElapsed] = useState(0)
   const previewRef = useRef<HTMLDivElement>(null)
+  const expandedRef = useRef<HTMLDivElement>(null)
 
   const rawItems: TraceItem[] =
     trace && trace.length > 0
@@ -59,10 +62,17 @@ export function ThinkingPanel({
     if (el) el.scrollTop = el.scrollHeight
   }, [previewThought])
 
-  // Auto-collapse once thinking/reading finishes so the response stays clean.
+  // Auto-scroll the expanded timeline while active & open so the newest step stays visible.
   useEffect(() => {
-    if (!active) setOpen(false)
-  }, [active])
+    if (!active || !open) return
+    const el = expandedRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [active, open, items.length, thinking])
+
+  // Auto-collapse once thinking/reading finishes or final answer starts streaming.
+  useEffect(() => {
+    if (!active || contentStarted) setOpen(false)
+  }, [active, contentStarted])
 
   // Live timer while active; freeze at the final value when done.
   useEffect(() => {
@@ -128,7 +138,10 @@ export function ThinkingPanel({
       )}
 
       {open && hasContent && (
-        <div className="mt-2 ml-1 max-h-[34vh] overflow-y-auto animate-fade-up border-l-2 border-line pl-3 space-y-1.5">
+        <div
+          ref={expandedRef}
+          className="mt-2 ml-1 max-h-[34vh] overflow-y-auto animate-fade-up border-l-2 border-line pl-3 space-y-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {items.map((item, i) =>
             item.kind === 'step' ? (
               <SearchLine
