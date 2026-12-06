@@ -247,6 +247,15 @@
   margin: 0.5rem 0;
   padding-left: 1.4rem;
 }
+.md-body ul {
+  list-style-type: disc;
+}
+.md-body ul ul {
+  list-style-type: circle;
+}
+.md-body ol {
+  list-style-type: decimal;
+}
 .md-body li {
   margin: 0.2rem 0;
 }

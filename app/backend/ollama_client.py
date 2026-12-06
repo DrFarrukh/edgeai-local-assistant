@@ -132,6 +132,7 @@ class OllamaClient:
         think: Any = False,
         system_prompt: Optional[str] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
+        force_cpu: bool = False,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         
         # Keep caller-owned history untouched and apply the current prompt exactly once.
@@ -142,6 +143,8 @@ class OllamaClient:
         options = _sampling_options(model, temperature, think)
         options["num_ctx"] = context_window
         options["num_predict"] = -1
+        if force_cpu:
+            options["num_gpu"] = 0
 
         payload: Dict[str, Any] = {
             "model": model,

@@ -32,237 +32,210 @@ export function base64ToDataUrl(b64: string, mime = 'audio/wav'): string {
   return `data:${mime};base64,${b64}`
 }
 
+const TABLE_SEP_RE = /^\s*\|?[\s:|-]+\|[\s:|-]*$/
+const HEADING_RE = /^\s{0,3}#{1,6}\s+\S/
+const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s+/
+const HAS_WORD_RE = /[\p{L}\p{N}]/u
+const ABBREV_END_RE = /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|Fig|No)\.\s*$/i
+
+function hasUnclosedInlineMath(text: string): boolean {
+  const count = text.match(/(?<!\\)\$/g)?.length ?? 0
+  return count % 2 === 1
+}
+
+function splitTableChunks(header: string, sep: string, rows: string[], maxLen = 1800): string[] {
+  const prefix = `${header}\n${sep}`
+  if (rows.length === 0) return [prefix]
+  const chunks: string[] = []
+  let current = prefix
+  let hasRow = false
+  for (const row of rows) {
+    if (hasRow && current.length + 1 + row.length > maxLen) {
+      chunks.push(current)
+      current = `${prefix}\n${row}`
+    } else {
+      current += `\n${row}`
+      hasRow = true
+    }
+  }
+  if (hasRow) chunks.push(current)
+  return chunks
+}
+
+function splitLongProse(line: string, maxLen = 300): string[] {
+  if (line.length <= maxLen) return [line]
+  const out: string[] = []
+  let current = ''
+  const parts = line.split(/(?<=[.!?])\s+(?=[^\s a-z0-9])/u)
+  let pending = ''
+  for (const part of parts) {
+    const piece = pending ? `${pending} ${part}` : part
+    if (ABBREV_END_RE.test(piece) || hasUnclosedInlineMath(piece)) {
+      pending = piece
+      continue
+    }
+    pending = ''
+    if (current && current.length + 1 + piece.length > maxLen) {
+      out.push(current)
+      current = piece
+    } else {
+      current = current ? `${current} ${piece}` : piece
+    }
+  }
+  if (pending) {
+    current = current ? `${current} ${pending}` : pending
+  }
+  if (current) out.push(current)
+  return out
+}
+
 /**
- * Split buffered text into ready-to-speak sentences.
- *
- * Speech-aware: avoids treating list markers ("1.", "-", "*") or abbreviations
- * as sentence ends, ignores headings, and only emits chunks that contain real
- * words. This prevents the "speak a couple words then restart" stutter when
- * markdown streams in token by token.
+ * Split buffered markdown into ready-to-speak chunks while preserving markdown
+ * structure (headings, bullets, LaTeX, tables, and newlines) so the backend
+ * `tts_client.py` remains the single source of truth for speech cleaning.
  */
 export function popCompleteSentences(buffer: string): { ready: string[]; rest: string } {
   const ready: string[] = []
-  let rest = buffer
+  const normalized = (buffer || '').replace(/\r\n/g, '\n')
+  const lastNl = normalized.lastIndexOf('\n')
+  const completePart = lastNl >= 0 ? normalized.slice(0, lastNl) : ''
+  let rest = lastNl >= 0 ? normalized.slice(lastNl + 1) : normalized
 
-  const emit = (raw: string) => {
-    // Strip leading list/heading markers so TTS never reads "1." or "#".
-    let text = raw
-      .replace(/^\s{0,3}#{1,6}\s*/, '') // heading
-      .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '') // bullet or "1." / "1)"
-      .replace(/[*_`~#|>]+/g, '') // markdown marks
-      .replace(/\s+/g, ' ')
-      .trim()
-    // Require real words and a minimum length to be worth speaking.
-    const words = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0
-    if (words >= 2 && /[\p{L}]/u.test(text)) ready.push(text)
+  const lines = lastNl >= 0 ? completePart.split('\n') : []
+  let i = 0
+  while (i < lines.length) {
+    const rawLine = lines[i]
+    const trimmed = rawLine.trim()
+    if (!trimmed) {
+      i += 1
+      continue
+    }
+
+    // Preserve markdown tables together (header + separator + data rows) so the
+    // backend converts them to prose using the column headers.
+    if (
+      rawLine.includes('|') &&
+      i + 1 < lines.length &&
+      TABLE_SEP_RE.test(lines[i + 1]) &&
+      lines[i + 1].includes('-')
+    ) {
+      const header = rawLine
+      const sep = lines[i + 1]
+      const rows: string[] = []
+      let j = i + 2
+      while (j < lines.length && lines[j].includes('|') && !TABLE_SEP_RE.test(lines[j])) {
+        if (lines[j].trim()) rows.push(lines[j])
+        j += 1
+      }
+      // If still streaming right at the end of a table, wait for a non-table line.
+      if (j === lines.length && rest.length > 0) {
+        const tableSlice = lines.slice(i).join('\n')
+        rest = `${tableSlice}\n${rest}`
+        break
+      }
+      for (const chunk of splitTableChunks(header, sep, rows)) {
+        if (HAS_WORD_RE.test(chunk)) ready.push(chunk)
+      }
+      i = j
+      continue
+    }
+
+    // Keep multi-line display math blocks ($$...$$ or \[...\]) intact.
+    if (
+      (trimmed.startsWith('$$') && (trimmed === '$$' || !trimmed.slice(2).includes('$$'))) ||
+      (trimmed.startsWith('\\[') && !trimmed.includes('\\]'))
+    ) {
+      const closeToken = trimmed.startsWith('$$') ? '$$' : '\\]'
+      let j = i + 1
+      let closed = false
+      while (j < lines.length) {
+        if (lines[j].includes(closeToken)) {
+          closed = true
+          j += 1
+          break
+        }
+        j += 1
+      }
+      if (!closed && rest.length > 0) {
+        const mathSlice = lines.slice(i).join('\n')
+        rest = `${mathSlice}\n${rest}`
+        break
+      }
+      const block = lines.slice(i, j).join('\n').trim()
+      if (HAS_WORD_RE.test(block)) ready.push(block)
+      i = j
+      continue
+    }
+
+    // Preserve headings verbatim (including 1-word headings like "## Results").
+    if (HEADING_RE.test(rawLine)) {
+      if (HAS_WORD_RE.test(trimmed)) ready.push(trimmed)
+      i += 1
+      continue
+    }
+
+    // Group short adjacent bullet/numbered list items with newlines preserved.
+    if (LIST_ITEM_RE.test(rawLine)) {
+      let group = trimmed
+      i += 1
+      while (
+        i < lines.length &&
+        LIST_ITEM_RE.test(lines[i]) &&
+        group.length + 1 + lines[i].trim().length <= 240
+      ) {
+        group += '\n' + lines[i].trim()
+        i += 1
+      }
+      if (HAS_WORD_RE.test(group)) ready.push(group)
+      continue
+    }
+
+    // Regular prose line (split only if very long so streaming starts promptly).
+    if (HAS_WORD_RE.test(trimmed)) {
+      for (const chunk of splitLongProse(trimmed)) {
+        if (HAS_WORD_RE.test(chunk)) ready.push(chunk)
+      }
+    }
+    i += 1
   }
 
-  // A real sentence boundary: . ! ? followed by whitespace, and the next
-  // character is NOT a lowercase letter/digit (avoids "1. Ancient" and "e.g.").
-  // Newlines also end a chunk, but only when we already have real text.
-  const boundary = /(?<=[.!?])\s+(?=[^\s a-z0-9])|\n+/g
-
-  while (true) {
-    boundary.lastIndex = 0
-    const match = boundary.exec(rest)
-    if (!match) break
-    const head = rest.slice(0, match.index)
-    const tail = rest.slice(match.index + match[0].length)
-    const words = head.match(/[\p{L}\p{N}]+/gu)?.length ?? 0
-    // Wait for more text if this chunk is too small to be a sentence.
-    if (words < 3 && !/[.!?]\s*$/.test(head)) break
-    emit(head)
-    rest = tail
+  // If the trailing non-newline fragment contains complete prose sentences,
+  // emit them while keeping any incomplete tail (and avoiding tables / math).
+  if (rest && !rest.includes('|') && !HEADING_RE.test(rest) && !rest.trimStart().startsWith('$$')) {
+    const boundary = /(?<=[.!?])\s+(?=[^\s a-z0-9])/gu
+    let searchFrom = 0
+    while (true) {
+      boundary.lastIndex = searchFrom
+      const match = boundary.exec(rest)
+      if (!match) break
+      const head = rest.slice(0, match.index)
+      if (ABBREV_END_RE.test(head) || hasUnclosedInlineMath(head)) {
+        searchFrom = match.index + match[0].length
+        continue
+      }
+      const trimmedHead = head.trim()
+      if (HAS_WORD_RE.test(trimmedHead)) ready.push(trimmedHead)
+      rest = rest.slice(match.index + match[0].length)
+      searchFrom = 0
+    }
   }
+
   return { ready, rest }
 }
 
 /**
- * Convert markdown to plain prose suitable for one-shot TTS. Removes tables,
- * horizontal rules, headings, formatting and citation markers so the text
- * never contains symbols (pipes, dashes) that make synthesis fail or go silent.
+ * Lightweight pre-filter before sending markdown to backend TTS.
+ * Removes only fenced code blocks, markdown images, and horizontal rules while
+ * preserving headings, bullets, LaTeX, tables, punctuation, and newlines so
+ * backend `tts_client.py` is the single source of truth for speech cleaning.
  */
 export function stripMarkdownForSpeech(md: string): string {
-  let text = md || ''
-  text = text.replace(/```[\s\S]*?```/g, ' ') // fenced code
-  text = text.replace(/`([^`]*)`/g, '$1') // inline code
-  text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ') // images
-  text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') // links
-  text = text.replace(/\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]/g, '') // citations [1] / [1, 2] / [1-3]
-  text = text.replace(/\[\s*\d[\d,\s–-]*\]/g, '') // leftover numeric brackets
-  text = text.replace(/【[^】]*】/g, '') // fullwidth citations
-  text = tablesToProse(text) // tables -> natural sentences
-  // Drop remaining separator rows / horizontal rules.
-  text = text
-    .split('\n')
-    .filter((line) => !/^\s*\|?[\s:|-]*\|[\s:|-]*$/.test(line))
-    .filter((line) => !/^\s*[-*_]{3,}\s*$/.test(line))
-    .map((line) => line.replace(/\|/g, ' '))
-    .join('\n')
-  // Headings become their own sentence so TTS pauses before the body text.
-  text = text.replace(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/gm, (_m, h) => `${String(h).replace(/[*_`]/g, '')}.`)
-  text = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '') // list markers
-  text = text.replace(/[*_~>]/g, '') // emphasis / blockquote marks
-  text = parensToClauses(text) // "(brain waves)" -> ", which are brain waves"
-  // Collapse spaces but keep newlines so the speaker can split rows/sections.
-  text = text.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim()
-  text = text.replace(/ +([.!?;:])/g, '$1') // no space before punctuation
-  text = stripEmoji(text)
-  text = spellAcronyms(text)
+  let text = (md || '').replace(/\r\n/g, '\n')
+  text = text.replace(/```[\s\S]*?(?:```|$)/g, '\n') // fenced code blocks
+  text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, '') // markdown image tags
+  text = text.replace(/^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/gm, '') // horizontal rules (---, ***, ___)
+  text = text.replace(/\n{3,}/g, '\n\n').trim()
   return text
-}
-
-const PLURAL_HINT = /(?:[a-z]{2,}s|waves|signals|values|results|cells|nerves|muscles|electrodes)\b\.?$/i
-const ADVERB_RE = /^[a-z]+ly$/
-
-/**
- * Turn parenthetical asides into natural spoken clauses so TTS doesn't stumble
- * over brackets:
- *   "the brain (brain waves)"        -> "the brain, which are brain waves"
- *   "cortex (the brain)"             -> "cortex, which is the brain"
- *   "seizures (e.g., epilepsy)"      -> "seizures, for example, epilepsy"
- *   "X (i.e., Y)"                    -> "X, that is, Y"
- *   "sensors (electrodes) are …"     -> "sensors, which are electrodes, are …"
- * Plurality ("is"/"are") follows the parenthetical content; a single adverb
- * ("(roughly)") is set off with commas.
- */
-export function parensToClauses(text: string): string {
-  return text.replace(/(\s*)\(([^()]{1,120})\)(\s*)(\S*)/g, (
-    _m,
-    _pre: string,
-    innerRaw: string,
-    post: string,
-    following: string,
-  ) => {
-    const inner = innerRaw.trim()
-    if (!inner) return ' '
-    // "for example," / "that is," / "also known as"
-    let lead = ''
-    let rest = inner
-    if (/^(?:e\.g\.|eg\.?)\s*,?\s*/i.test(inner)) {
-      lead = 'for example, '
-      rest = inner.replace(/^(?:e\.g\.|eg\.?)\s*,?\s*/i, '')
-    } else if (/^(?:i\.e\.|ie\.?)\s*,?\s*/i.test(inner)) {
-      lead = 'that is, '
-      rest = inner.replace(/^(?:i\.e\.|ie\.?)\s*,?\s*/i, '')
-    } else if (/^(?:aka|a\.k\.a\.|also known as|also called)\b\s*/i.test(inner)) {
-      lead = 'also known as '
-      rest = inner.replace(/^(?:aka|a\.k\.a\.|also known as|also called)\b\s*/i, '')
-    }
-    // A lone adverb like "(roughly)" is set off with commas.
-    if (!lead && ADVERB_RE.test(inner)) return `, ${inner},${post || ' '}${following}`
-    // Choose is/are from the parenthetical content's plurality.
-    const plural = PLURAL_HINT.test(rest)
-    const clause = lead ? `, ${lead}${rest}` : `, which ${plural ? 'are' : 'is'} ${rest}`
-    // Close with a comma when the next token continues the same sentence.
-    const continues = following !== '' && !/^[.!?;:,)]/.test(following)
-    return `${clause}${continues ? ',' : ''}${post || ' '}${following}`
-  })
-}
-
-// Acronyms that should be spoken as a word, not spelled out letter-by-letter.
-const PRONOUNCED_ACRONYMS = new Set([
-  'NASA', 'SCUBA', 'RADAR', 'LASER', 'NATO', 'UNESCO', 'OPEC', 'FIFA', 'UEFA',
-  'SIM', 'RAM', 'ROM', 'BLOB', 'GPU', 'CPU', 'URL', 'HTTP', 'HTTPS', 'API', 'SQL',
-])
-
-/**
- * Make TTS spell short all-caps acronyms (EEG, EMG, MRI, DNA, USA…) letter by
- * letter instead of reading them as a word ("eeg", "usa"). Inserts thin spaces
- * between the letters, which both Kokoro and Gemini TTS read as individual
- * letters. Length 2–5, not in the pronounced-as-word allowlist.
- */
-function spellAcronyms(text: string): string {
-  return text.replace(/\b[A-Z]{2,5}\b/g, (m) => {
-    if (PRONOUNCED_ACRONYMS.has(m)) return m
-    // Spell it: put a space between each letter so TTS says "E E G", not "eeg".
-    return m.split('').join(' ')
-  })
-}
-
-const SEP_RE = /^\s*\|?[\s:|-]*\|[\s:|-]*$/
-
-function splitRow(line: string): string[] {
-  let l = line.trim()
-  if (l.startsWith('|')) l = l.slice(1)
-  if (l.endsWith('|')) l = l.slice(0, -1)
-  return l.split('|').map((c) => c.trim())
-}
-
-function cleanCell(s: string): string {
-  return stripEmoji(
-    s
-      .replace(/\[[^\]]*\]/g, '')
-      .replace(/[`*_~]+/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^[ .,;:]+|[ .,;:]+$/g, ''),
-  )
-}
-
-/** Remove emojis / pictographs / variation selectors so TTS never reads them or goes silent. */
-function stripEmoji(s: string): string {
-  return s
-    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2190}-\u{21FF}\u{2300}-\u{23FF}\u{FE00}-\u{FE0F}\u{200D}]/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/** Turn a verbose table header into a short spoken name.
- *  "🍠 EEG (Electroencephalography)" -> "EEG"; "Primary Goal" -> "Primary goal". */
-function shortHeader(h: string): string {
-  let s = cleanCell(h)
-  // Drop a trailing parenthetical expansion: "EEG (Electroencephalography)" -> "EEG".
-  s = s.replace(/\s*\([^)]*\)\s*/g, ' ').trim()
-  // Keep it short: first up-to-3 words is plenty for a spoken label.
-  const words = s.split(' ').filter(Boolean)
-  if (words.length > 3) s = words.slice(0, 3).join(' ')
-  // Lowercase only single-word phrases that aren't acronyms ("Primary Goal" stays as-is).
-  if (words.length === 1 && s && !/^[A-Z0-9]{2,}$/.test(s)) s = s.toLowerCase()
-  return s
-}
-
-/** Convert markdown tables into natural spoken sentences, one per row.
- *  Comparison tables are read like: "What it measures. For EEG: … . For EMG: … ." */
-export function tablesToProse(text: string): string {
-  const lines = text.split('\n')
-  const out: string[] = []
-  let i = 0
-  while (i < lines.length) {
-    const line = lines[i]
-    const next = lines[i + 1] ?? ''
-    if (line.includes('|') && SEP_RE.test(next) && next.includes('-')) {
-      const heads = splitRow(line).map(shortHeader)
-      i += 2
-      while (i < lines.length && lines[i].includes('|') && !SEP_RE.test(lines[i])) {
-        const cells = splitRow(lines[i])
-        if (cells.some((c) => c)) {
-          const vals = cells.map(cleanCell)
-          while (vals.length < heads.length) vals.push('')
-          const label = vals[0]
-          // Row-major: "<label>. <head2>: <v2>. <head3>: <v3>."
-          // Never invent a column-comparison intro (tables can compare rows too).
-          const parts: string[] = []
-          for (let k = 1; k < heads.length; k++) {
-            const value = (vals[k] ?? '').replace(/"/g, '').trim()
-            if (!value) continue
-            const head = heads[k]
-            parts.push(head ? `${head}: ${value}.` : `${value}.`)
-          }
-          if (parts.length) {
-            out.push(label ? `${label}. ${parts.join(' ')}` : parts.join(' '))
-          } else if (label) {
-            out.push(`${label}.`)
-          }
-        }
-        i += 1
-      }
-      continue
-    }
-    out.push(line)
-    i += 1
-  }
-  return out.join('\n')
 }
 
 export function voiceToProvider(voice: string): 'ollama' | 'kokoro' | 'vertex' {

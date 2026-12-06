@@ -246,17 +246,38 @@ export interface RagDocument {
   char_count: number
   page_count: number | null
   chunks?: number
+  size_bytes?: number
+  created_at?: string
+  deduplicated?: boolean
 }
 
-export async function fetchRagDocuments(): Promise<RagDocument[]> {
-  const res = await json<{ documents: RagDocument[] }>(await fetch(`${API_BASE}/rag/documents`))
-  return res.documents
+export interface RagDocumentsResponse {
+  documents: RagDocument[]
+  library: RagDocument[]
+  total_bytes?: number
+  max_bytes?: number
 }
 
-export async function uploadRagDocument(file: File): Promise<RagDocument> {
+export async function fetchRagDocuments(chatId?: string | null): Promise<RagDocumentsResponse> {
+  const qs = chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ''
+  return json<RagDocumentsResponse>(await fetch(`${API_BASE}/rag/documents${qs}`))
+}
+
+export async function uploadRagDocument(file: File, chatId?: string | null): Promise<RagDocument> {
   const form = new FormData()
   form.append('file', file)
+  if (chatId) form.append('chat_id', chatId)
   return json<RagDocument>(await fetch(`${API_BASE}/rag/upload`, { method: 'POST', body: form }))
+}
+
+export async function attachRagDocument(chatId: string, documentId: string): Promise<void> {
+  const qs = `?chat_id=${encodeURIComponent(chatId)}&document_id=${encodeURIComponent(documentId)}`
+  await json<{ ok: boolean }>(await fetch(`${API_BASE}/rag/attach${qs}`, { method: 'POST' }))
+}
+
+export async function detachRagDocument(chatId: string, documentId: string): Promise<void> {
+  const qs = `?chat_id=${encodeURIComponent(chatId)}&document_id=${encodeURIComponent(documentId)}`
+  await json<{ ok: boolean }>(await fetch(`${API_BASE}/rag/detach${qs}`, { method: 'DELETE' }))
 }
 
 export async function deleteRagDocument(id: string): Promise<void> {

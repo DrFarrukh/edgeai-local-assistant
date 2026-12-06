@@ -46,6 +46,8 @@ export interface ChatRequest {
   search_provider: SearchProvider
   tavily_api_key: string | null
   system_prompt: string | null
+  force_cpu?: boolean
+  conversation_id?: string | null
 }
 
 // ---- NDJSON chunk shapes from POST /chat ----
@@ -113,6 +115,9 @@ export interface CodeExecItem {
 export interface CodeExecChunk {
   code_exec: CodeExecItem
 }
+export interface CtxUsedChunk {
+  ctx_used: number
+}
 export interface PlanChunk {
   plan: string
 }
@@ -147,6 +152,7 @@ export type ChatChunk =
   | MathChunk
   | PlotCheckChunk
   | CodeExecChunk
+  | CtxUsedChunk
   | PlanChunk
   | SearchErrorChunk
   | ErrorChunk

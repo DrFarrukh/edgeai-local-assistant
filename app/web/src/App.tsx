@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Menu, Sparkles, WifiOff, Sun, Moon, Pause, Play, Square } from 'lucide-react'
+import { Menu, Sparkles, WifiOff, Sun, Moon, Pause, Play, Square, FileText } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { ChatsPanel } from './components/ChatsPanel'
 import { ReferencesDrawer } from './components/ReferencesDrawer'
+import { LibraryModal } from './components/LibraryModal'
 import { Composer, type PendingAttachment } from './components/Composer'
-import { MessageBubble, type UIMessage } from './components/MessageBubble'
+import { MessageBubble, type TraceItem, type UIMessage } from './components/MessageBubble'
 import {
   API_BASE,
   createSpeechStream,
@@ -17,7 +18,6 @@ import {
   unloadAllModels,
 } from './lib/api'
 import {
-  ctxOptionsFor,
   forcedCtxFor,
   curateModels,
   DEFAULT_SETTINGS,
@@ -158,6 +158,9 @@ export default function App() {
     }
   }, [])
   const [refsOpen, setRefsOpen] = useState(false)
+  const [refsTab, setRefsTab] = useState<'references' | 'documents'>('references')
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [docsRefreshKey, setDocsRefreshKey] = useState(0)
   const [location, setLocation] = useState<string>('')
   const [locating, setLocating] = useState(false)
   const [allModels, setAllModels] = useState<string[]>([])
@@ -173,6 +176,7 @@ export default function App() {
   const [currentId, setCurrentId] = useState<string | null>(null)
   const [streaming, setStreaming] = useState(false)
   const [liveSteps, setLiveSteps] = useState<string[]>([])
+  const [liveTrace, setLiveTrace] = useState<TraceItem[]>([])
   const [liveThinking, setLiveThinking] = useState('')
   const [liveContent, setLiveContent] = useState('')
   const [liveImages, setLiveImages] = useState<ImageResult[]>([])
@@ -352,14 +356,11 @@ export default function App() {
     }
   }, [displayedModels, settings.model, update])
 
-  // Some models require a fixed context window (e.g. qwen3.5:9b -> 32k).
+  // Auto-select each model's max 100%-GPU context window.
   useEffect(() => {
-    const forced = forcedCtxFor(settings.model)
-    if (forced && settings.contextWindow !== forced) {
-      update('contextWindow', forced)
-    } else if (!forced && (settings.contextWindow as number) < 32768) {
-      // Ctx options below 32k are removed; bump legacy low values up.
-      update('contextWindow', 32768)
+    const autoCtx = forcedCtxFor(settings.model)
+    if (autoCtx && settings.contextWindow !== autoCtx) {
+      update('contextWindow', autoCtx)
     }
   }, [settings.model, settings.contextWindow, update])
 
@@ -489,7 +490,6 @@ export default function App() {
       const imageB64: string[] = []
       let hasAudio = false
       let firstAudioB64 = ''
-      let hasImage = false
 
       for (const att of attachments) {
         const b64 = await fileToBase64(att.file)
@@ -498,7 +498,6 @@ export default function App() {
           hasAudio = true
           if (!firstAudioB64) firstAudioB64 = b64
         } else {
-          hasImage = true
           imageB64.push(b64)
         }
       }
@@ -525,7 +524,7 @@ export default function App() {
       }
 
       const needs: string[] = []
-      if (hasImage && !caps.includes('vision')) needs.push('vision')
+      // Text-only models automatically use backend vision extraction + offload for images.
       let forwardImages = imageB64
       if (hasAudio && !caps.includes('audio')) {
         if (prompt.trim()) {
@@ -577,10 +576,13 @@ export default function App() {
           (settings.systemPrompt || '') +
           (location ? `\n\nUser location: ${location}. Use it for weather/local queries when relevant.` : '') ||
           null,
+        force_cpu: settings.forceCpu,
+        conversation_id: currentId,
       }
 
       setStreaming(true)
       setLiveSteps([])
+      setLiveTrace([])
       setLiveThinking('')
       setLiveContent('')
       setLiveImages([])
@@ -616,6 +618,7 @@ export default function App() {
       let accumulator = ''
       let thinkingAcc = ''
       let steps: string[] = []
+      let trace: TraceItem[] = []
       let sources: Source[] = []
       let images: ImageResult[] = []
       let weather: WeatherData | undefined
@@ -628,16 +631,35 @@ export default function App() {
       let thinkStart = 0
       let thinkEnd = 0
 
+      const pushTraceStep = (text: string) => {
+        const last = trace[trace.length - 1]
+        if (last?.kind === 'step' && last.text === text) return
+        trace = [...trace, { kind: 'step', text }]
+        setLiveTrace(trace)
+      }
+      const appendTraceThought = (delta: string) => {
+        const last = trace[trace.length - 1]
+        if (last?.kind === 'thought') {
+          trace = [...trace.slice(0, -1), { kind: 'thought', text: last.text + delta }]
+        } else {
+          trace = [...trace, { kind: 'thought', text: delta }]
+        }
+        setLiveTrace(trace)
+      }
+
       try {
         await streamChat(
           request,
           (chunk) => {
-            if ('search_status' in chunk) {
+            if ('ctx_used' in chunk) {
+              if (chunk.ctx_used > 0) setLastCtxUsed(chunk.ctx_used)
+            } else if ('search_status' in chunk) {
               // Dedupe consecutive identical status lines (e.g. repeated "Running code…").
               if (steps[steps.length - 1] !== chunk.search_status) {
                 steps = [...steps, chunk.search_status]
                 setLiveSteps(steps)
               }
+              pushTraceStep(chunk.search_status)
             } else if ('search_results' in chunk) {
               const seen = new Set(sources.map((s) => s.url))
               for (const s of chunk.search_results) {
@@ -679,23 +701,30 @@ export default function App() {
               plan = chunk.plan
               setLivePlan(chunk.plan)
             } else if ('search_error' in chunk) {
-              steps = [...steps, `⚠️ ${chunk.search_error}`]
+              const errStep = `⚠️ ${chunk.search_error}`
+              steps = [...steps, errStep]
               setLiveSteps(steps)
+              pushTraceStep(errStep)
             } else if ('error' in chunk) {
-              steps = [...steps, `⚠️ ${chunk.error}`]
+              const errStep = `⚠️ ${chunk.error}`
+              steps = [...steps, errStep]
               setLiveSteps(steps)
+              pushTraceStep(errStep)
             } else if ('message' in chunk) {
               const msg = chunk.message
               if (msg.thinking) {
                 if (!thinkStart) thinkStart = performance.now()
                 thinkingAcc += msg.thinking
                 setLiveThinking(thinkingAcc)
+                appendTraceThought(msg.thinking)
+                setLastCtxUsed((c) => c + 1)
               }
               if (msg.content) {
                 if (!thinkStart) thinkStart = performance.now()
                 if (thinkingAcc && !thinkEnd) thinkEnd = performance.now()
                 accumulator += msg.content
                 setLiveContent(accumulator)
+                setLastCtxUsed((c) => c + 1)
               }
             }
             if ('done' in chunk && chunk.done) {
@@ -749,6 +778,7 @@ export default function App() {
           thinking: thinkingAcc || undefined,
           thinkingSeconds: thinkSeconds,
           steps: steps.length ? steps : undefined,
+          trace: trace.length ? trace : undefined,
           sources: sources.length ? sources : undefined,
           images: images.length ? images : undefined,
           weather: weather,
@@ -762,6 +792,7 @@ export default function App() {
         setMessages((prev) => [...prev, assistant])
         setStreaming(false)
         setLiveSteps([])
+        setLiveTrace([])
         setLiveThinking('')
         setLiveContent('')
         setLiveWeather(null)
@@ -926,12 +957,15 @@ export default function App() {
     setLiveContent('')
     setLiveThinking('')
     setLiveSteps([])
+    setLiveTrace([])
     setLiveImages([])
     setLiveWeather(null)
     setLivePlot(null)
     setLiveMath(null)
+    setLiveCodeExecs([])
     setLivePlotCheck('')
     setLivePlan('')
+    setLastCtxUsed(0)
     setConversationUrl(null, 'push')
   }, [])
 
@@ -946,10 +980,12 @@ export default function App() {
     setLiveContent('')
     setLiveThinking('')
     setLiveSteps([])
+    setLiveTrace([])
     setLiveImages([])
     setLiveWeather(null)
     setLivePlot(null)
     setLiveMath(null)
+    setLiveCodeExecs([])
     setLivePlotCheck('')
     setLivePlan('')
     setSidebarOpen(false)
@@ -963,19 +999,10 @@ export default function App() {
         saveConversations(next)
         return next
       })
-      if (id === currentId) {
-        const remaining = loadConversations().filter((c) => c.id !== id)
-        if (remaining[0]) {
-          setCurrentId(remaining[0].id)
-          setMessages(remaining[0].messages)
-        } else {
-          const newId = uid()
-          setCurrentId(newId)
-          setMessages([])
-        }
-      }
+      // Always navigate to a fresh new chat window when deleting a chat.
+      onNewChat()
     },
-    [currentId],
+    [onNewChat],
   )
 
   // Aggregate references from assistant messages (most recent first).
@@ -1022,6 +1049,7 @@ export default function App() {
         content: liveContent,
         thinking: liveThinking,
         steps: liveSteps,
+        trace: liveTrace.length ? liveTrace : undefined,
         images: liveImages.length ? liveImages : undefined,
         weather: liveWeather ?? undefined,
         plot: livePlot ?? undefined,
@@ -1107,6 +1135,16 @@ export default function App() {
                 </span>
               )}
               <button
+                onClick={() => {
+                  setRefsTab('documents')
+                  setRefsOpen((v) => !v)
+                }}
+                className="rounded-full border border-line bg-surface/90 p-2 text-muted shadow-sm backdrop-blur hover:bg-surfacehover hover:text-app transition-colors"
+                title="Documents (RAG) & References"
+              >
+                <FileText size={16} />
+              </button>
+              <button
                 onClick={toggleTheme}
                 className="rounded-full border border-line bg-surface/90 p-2 text-muted shadow-sm backdrop-blur hover:bg-surfacehover hover:text-app transition-colors"
                 title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -1140,13 +1178,6 @@ export default function App() {
           </div>
         )}
 
-        <ReferencesDrawer
-          open={refsOpen}
-          onClose={() => setRefsOpen(false)}
-          sources={refs.sources}
-          steps={refs.steps}
-        />
-
         {/* messages */}
         <main ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <div className={cnContainer(maxWidth)}>
@@ -1163,7 +1194,10 @@ export default function App() {
                     voices={voiceOptions}
                     currentVoice={settings.ttsVoice}
                     onRespeak={handleRespeak}
-                    onShowSources={() => setRefsOpen(true)}
+                    onShowSources={() => {
+                      setRefsTab('references')
+                      setRefsOpen(true)
+                    }}
                   />
                 ))}
                 {liveMessage && (
@@ -1199,12 +1233,39 @@ export default function App() {
             autoSpeak={settings.ttsEnabled}
             onToggleAutoSpeak={(v) => update('ttsEnabled', v)}
             contextWindow={settings.contextWindow}
-            ctxOptions={ctxOptionsFor(settings.model)}
             ctxUsed={lastCtxUsed}
-            onSelectContext={(t) => update('contextWindow', t as Settings['contextWindow'])}
+            chatId={currentId}
+            onOpenLibrary={() => setLibraryOpen(true)}
+            onDocumentUploaded={() => {
+              setDocsRefreshKey((k) => k + 1)
+              setRefsTab('documents')
+              setRefsOpen(true)
+            }}
           />
         </div>
       </div>
+
+      <ReferencesDrawer
+        open={refsOpen}
+        onClose={() => setRefsOpen(false)}
+        sources={refs.sources}
+        steps={refs.steps}
+        chatId={currentId}
+        tab={refsTab}
+        onTabChange={setRefsTab}
+        docsRefreshKey={docsRefreshKey}
+        onOpenLibrary={() => setLibraryOpen(true)}
+      />
+
+      <LibraryModal
+        open={libraryOpen}
+        onClose={() => setLibraryOpen(false)}
+        chatId={currentId}
+        docsRefreshKey={docsRefreshKey}
+        onChanged={() => {
+          setDocsRefreshKey((k) => k + 1)
+        }}
+      />
     </div>
   )
 }

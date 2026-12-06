@@ -18,6 +18,8 @@ class ChatRequest(BaseModel):
     search_provider: Literal["tavily", "vertex", "ddg"] = "ddg"
     tavily_api_key: Optional[str] = None
     system_prompt: Optional[str] = None
+    force_cpu: bool = False
+    conversation_id: Optional[str] = None
 
 class ModelListResponse(BaseModel):
     models: List[str]

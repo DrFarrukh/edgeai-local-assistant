@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus, ChevronDown, Check, MapPin, Globe, Atom, Volume2 } from 'lucide-react'
+import { ArrowUp, Mic, X, Square, ImageIcon, AudioLines, Loader2, Plus, ChevronDown, Check, MapPin, Globe, Atom, Volume2, Upload, Library } from 'lucide-react'
 import { isAudioFile, float32ToWav, blobToBase64 } from '../lib/utils'
-import { transcribeAudio } from '../lib/api'
+import { transcribeAudio, uploadRagDocument } from '../lib/api'
 import { modelLabel } from '../lib/settings'
 
 export interface PendingAttachment {
@@ -30,14 +30,17 @@ interface ComposerProps {
   onToggleThinking?: (v: boolean) => void
   autoSpeak?: boolean
   onToggleAutoSpeak?: (v: boolean) => void
-  // Context window (compact selector, left of the model name)
+  // Context window (minimalistic used/total indicator, left of the model name)
   contextWindow?: number
-  ctxOptions?: number[]
   ctxUsed?: number
-  onSelectContext?: (tokens: number) => void
+  chatId?: string | null
+  onDocumentUploaded?: () => void
+  onOpenLibrary?: () => void
 }
 
-const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/webm'
+const ACCEPT =
+  'image/png,image/jpeg,image/webp,image/gif,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/webm,.pdf,.docx,.txt,.md,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain'
+const DOC_EXT_RE = /\.(pdf|docx|txt|md|csv)$/i
 
 export function Composer({
   onSend,
@@ -58,9 +61,10 @@ export function Composer({
   autoSpeak,
   onToggleAutoSpeak,
   contextWindow,
-  ctxOptions = [],
   ctxUsed = 0,
-  onSelectContext,
+  chatId,
+  onDocumentUploaded,
+  onOpenLibrary,
 }: ComposerProps) {
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
@@ -70,8 +74,9 @@ export function Composer({
   const [liveCaption, setLiveCaption] = useState('')
   const [modelOpen, setModelOpen] = useState(false)
   const modelRef = useRef<HTMLDivElement>(null)
-  const [ctxOpen, setCtxOpen] = useState(false)
-  const ctxRef = useRef<HTMLDivElement>(null)
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false)
+  const attachMenuRef = useRef<HTMLDivElement>(null)
+  const [docNotice, setDocNotice] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const audioInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -84,10 +89,26 @@ export function Composer({
   const sttTimerRef = useRef<number | null>(null)
   const captionBaseRef = useRef('') // typed text at record start (kept intact)
 
-  const addFiles = (files: FileList | null) => {
+  const addFiles = async (files: FileList | null) => {
     if (!files) return
     const next: PendingAttachment[] = []
     for (const file of Array.from(files)) {
+      if (DOC_EXT_RE.test(file.name)) {
+        setDocNotice(`Indexing ${file.name}…`)
+        try {
+          const uploaded = await uploadRagDocument(file, chatId)
+          setDocNotice(
+            uploaded.deduplicated
+              ? `Attached ${file.name} (reused from library)`
+              : `Indexed ${file.name} for this chat`,
+          )
+          onDocumentUploaded?.()
+          setTimeout(() => setDocNotice(null), 4000)
+        } catch (e) {
+          setDocNotice(e instanceof Error ? e.message : `Failed to index ${file.name}`)
+        }
+        continue
+      }
       const isAudio = isAudioFile(file)
       const att: PendingAttachment = {
         id: crypto.randomUUID(),
@@ -97,7 +118,7 @@ export function Composer({
       if (!isAudio) att.preview = URL.createObjectURL(file)
       next.push(att)
     }
-    setAttachments((prev) => [...prev, ...next])
+    if (next.length) setAttachments((prev) => [...prev, ...next])
   }
 
   const removeAttachment = (id: string) => {
@@ -268,13 +289,13 @@ export function Composer({
   }, [modelOpen])
 
   useEffect(() => {
-    if (!ctxOpen) return
+    if (!attachMenuOpen) return
     const onDoc = (e: MouseEvent) => {
-      if (ctxRef.current && !ctxRef.current.contains(e.target as Node)) setCtxOpen(false)
+      if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) setAttachMenuOpen(false)
     }
     document.addEventListener('mousedown', onDoc)
     return () => document.removeEventListener('mousedown', onDoc)
-  }, [ctxOpen])
+  }, [attachMenuOpen])
 
   const submit = () => {
     const trimmed = text.trim()
@@ -299,8 +320,12 @@ export function Composer({
 
   const autoGrow = (el: HTMLTextAreaElement) => {
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`
+    el.style.height = `${Math.min(el.scrollHeight, 280)}px`
   }
+
+  useEffect(() => {
+    if (textareaRef.current) autoGrow(textareaRef.current)
+  }, [text])
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-7">
@@ -351,7 +376,7 @@ export function Composer({
             rows={1}
             disabled={disabled}
             placeholder="Message Local LLM"
-            className="max-h-[200px] min-h-[52px] w-full resize-none bg-transparent px-1.5 pt-3 pb-1 text-[1rem] text-soft placeholder:text-faint outline-none disabled:opacity-50"
+            className="max-h-[280px] min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-1.5 pt-3 pb-1 text-[1rem] text-soft placeholder:text-faint outline-none disabled:opacity-50"
           />
         )}
 
@@ -414,51 +439,14 @@ export function Composer({
 
           <div className="flex-1" />
 
-          {/* Compact context-window selector (left of the model name) */}
-          {!recording && onSelectContext && ctxOptions.length > 0 && (
-            <div className="relative shrink-0" ref={ctxRef}>
-              <button
-                type="button"
-                onClick={() => setCtxOpen((v) => !v)}
-                className="flex items-center gap-1 rounded-full px-2 py-1.5 text-[0.82rem] font-medium text-muted hover:bg-surfacehover hover:text-soft transition-colors"
-                title={
-                  contextWindow
-                    ? `Context window · used ${ctxUsed.toLocaleString()} / ${contextWindow.toLocaleString()} tokens`
-                    : 'Context window'
-                }
-              >
-                <span>{contextWindow ? `${Math.round(contextWindow / 1024)}K` : 'Ctx'}</span>
-                <ChevronDown size={13} className="shrink-0" />
-              </button>
-              {ctxOpen && (
-                <div className="absolute bottom-full right-0 z-50 mb-1 max-h-64 w-44 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-xl shadow-black/40 animate-fade-up">
-                  <div className="px-2.5 pb-1 pt-1.5 text-[0.7rem] font-semibold uppercase tracking-wider text-faint">
-                    Context window
-                  </div>
-                  {ctxOptions.map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => {
-                        onSelectContext(t)
-                        setCtxOpen(false)
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${
-                        t === contextWindow ? 'bg-brand-blue/20 text-app' : 'text-soft hover:bg-surfacehover'
-                      }`}
-                    >
-                      <span>{t / 1024}K tokens</span>
-                      {t === contextWindow && <Check size={13} className="shrink-0 text-brand-blue" />}
-                    </button>
-                  ))}
-                  {contextWindow ? (
-                    <div className="mt-1 border-t border-line px-2.5 pb-1 pt-1.5 text-[0.72rem] text-faint">
-                      Used {ctxUsed.toLocaleString()} / {contextWindow.toLocaleString()}
-                    </div>
-                  ) : null}
-                </div>
-              )}
-            </div>
+          {/* Minimalistic context usage indicator (used/total, left of the model name) */}
+          {!recording && contextWindow && (
+            <span
+              className="shrink-0 select-none px-2 py-1 text-[0.78rem] font-medium tabular-nums text-faint"
+              title={`Context: ${ctxUsed.toLocaleString()} / ${contextWindow.toLocaleString()} tokens (auto-max 100% GPU)`}
+            >
+              {formatCompactTokens(ctxUsed)}/{Math.round(contextWindow / 1024)}k
+            </span>
           )}
 
           {/* Compact model picker */}
@@ -521,16 +509,44 @@ export function Composer({
             </button>
           )}
 
-          {/* Attach */}
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            disabled={disabled}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-40"
-            title="Add files (image / audio)"
-          >
-            <Plus size={20} />
-          </button>
+          {/* Attach (+ menu: Upload file or Add from library) */}
+          <div className="relative shrink-0" ref={attachMenuRef}>
+            <button
+              type="button"
+              onClick={() => setAttachMenuOpen((v) => !v)}
+              disabled={disabled}
+              className="flex h-9 w-9 items-center justify-center rounded-full text-muted hover:bg-surfacehover hover:text-soft transition-colors disabled:opacity-40"
+              title="Upload file or add from library"
+            >
+              <Plus size={20} />
+            </button>
+            {attachMenuOpen && (
+              <div className="absolute bottom-full right-0 z-50 mb-1.5 w-64 overflow-hidden rounded-2xl border border-line bg-surface p-1.5 shadow-xl shadow-black/40 animate-fade-up">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachMenuOpen(false)
+                    fileRef.current?.click()
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm text-app hover:bg-surfacehover transition-colors"
+                >
+                  <Upload size={15} className="shrink-0 text-brand-blue" />
+                  <span>Upload file (image / audio / doc)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachMenuOpen(false)
+                    onOpenLibrary?.()
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm text-app hover:bg-surfacehover transition-colors"
+                >
+                  <Library size={15} className="shrink-0 text-brand-purple" />
+                  <span>Add from library…</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* While recording: stop + use. While streaming: stop. Else: send or mic. */}
           {recording ? (
@@ -584,6 +600,9 @@ export function Composer({
           )}
         </div>
       </div>
+      {docNotice && (
+        <div className="mb-1.5 px-3 text-xs text-muted">{docNotice}</div>
+      )}
       {recording && (
         <div className="mt-1.5 flex items-center gap-2 px-3 text-xs text-muted">
           <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
@@ -593,4 +612,10 @@ export function Composer({
       )}
     </div>
   )
+}
+
+function formatCompactTokens(tokens: number): string {
+  if (tokens <= 0) return '0'
+  if (tokens < 1000) return String(tokens)
+  return `${(tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1).replace(/\.0$/, '')}k`
 }

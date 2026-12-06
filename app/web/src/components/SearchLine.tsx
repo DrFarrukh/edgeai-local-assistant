@@ -6,23 +6,23 @@ interface SearchLineProps {
   className?: string
 }
 
-/** The Gemini-style animated gradient line used while the assistant searches. */
+/** Single timeline step row inside ThinkingPanel (no extra border or duplicate shimmer). */
 export function SearchLine({ text, active = false, className }: SearchLineProps) {
-  if (!active) {
-    return (
-      <div className={cn('border-l-2 border-brand-purple/30 pl-2.5 py-0.5 text-sm text-muted', className)}>
-        {text}
-      </div>
-    )
-  }
   return (
     <div className={cn('flex items-center gap-2 py-0.5', className)}>
-      <span className="search-spark" aria-hidden />
-      <span className="search-shimmer text-sm">{text}</span>
-      <span className="inline-flex gap-0.5" aria-hidden>
-        <span className="search-dot" />
-        <span className="search-dot" />
-        <span className="search-dot" />
+      <span
+        className={cn(
+          'h-1.5 w-1.5 shrink-0 rounded-full',
+          active ? 'bg-brand-purple animate-pulse' : 'bg-[var(--fg-faint)] opacity-60',
+        )}
+        aria-hidden
+      />
+      <span
+        className={cn(
+          active ? 'text-[0.83rem] font-medium text-app' : 'text-[0.82rem] text-muted',
+        )}
+      >
+        {text}
       </span>
     </div>
   )

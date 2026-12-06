@@ -4,7 +4,12 @@ import { Markdown } from './Markdown'
 import { SearchLine } from './SearchLine'
 import { cn } from '../lib/utils'
 
+export type TraceItem =
+  | { kind: 'step'; text: string }
+  | { kind: 'thought'; text: string }
+
 interface ThinkingPanelProps {
+  trace?: TraceItem[]
   steps: string[]
   thinking: string
   active: boolean
@@ -12,18 +17,47 @@ interface ThinkingPanelProps {
   defaultOpen?: boolean
 }
 
-/** ChatGPT-style status: a single bold label that updates, plus a live timer.
- *  Collapses to "Worked for Ns" when done. */
-export function ThinkingPanel({ steps, thinking, active, seconds, defaultOpen = false }: ThinkingPanelProps) {
+/** ChatGPT-style status: a single live shimmer header with timer, collapsing to "Worked for Ns" when done.
+ *  Expands into a single-rail chronological timeline of interleaved steps and thoughts. */
+export function ThinkingPanel({
+  trace,
+  steps,
+  thinking,
+  active,
+  seconds,
+  defaultOpen = false,
+}: ThinkingPanelProps) {
   const [open, setOpen] = useState(defaultOpen)
   const [elapsed, setElapsed] = useState(0)
   const previewRef = useRef<HTMLDivElement>(null)
 
-  // Auto-scroll the 3-line preview to the newest line as text streams in.
+  const rawItems: TraceItem[] =
+    trace && trace.length > 0
+      ? trace
+      : [
+          ...steps.map((text): TraceItem => ({ kind: 'step', text })),
+          ...(thinking.trim() ? [{ kind: 'thought' as const, text: thinking }] : []),
+        ]
+  const items = rawItems.filter((item) => item.text.trim().length > 0)
+
+  // Latest thought text for the collapsed 3-line streaming preview (never falls back to steps).
+  let previewThought = ''
+  if (trace && trace.length > 0) {
+    for (let i = trace.length - 1; i >= 0; i--) {
+      if (trace[i].kind === 'thought' && trace[i].text.trim()) {
+        previewThought = trace[i].text.trim()
+        break
+      }
+    }
+  } else {
+    previewThought = thinking.trim()
+  }
+
+  // Auto-scroll the 3-line preview to the newest line as thought text streams in.
   useEffect(() => {
     const el = previewRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [thinking, steps])
+  }, [previewThought])
 
   // Live timer while active; freeze at the final value when done.
   useEffect(() => {
@@ -34,11 +68,25 @@ export function ThinkingPanel({ steps, thinking, active, seconds, defaultOpen = 
     return () => window.clearInterval(t)
   }, [active])
 
-  const hasContent = steps.length > 0 || thinking.trim().length > 0
+  const hasContent = items.length > 0
   if (!hasContent && !active) return null
 
-  // Current phase label = last status step (fallback "Thinking").
-  const current = steps.length ? steps[steps.length - 1] : 'Thinking'
+  // Last step index in the chronological timeline.
+  let lastStepIdx = -1
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].kind === 'step') {
+      lastStepIdx = i
+      break
+    }
+  }
+
+  // Current phase label = last step in trace (or legacy steps), fallback "Thinking".
+  const current =
+    lastStepIdx >= 0
+      ? items[lastStepIdx].text
+      : steps.length > 0
+        ? steps[steps.length - 1]
+        : 'Thinking'
   const shownSeconds = active ? elapsed : (seconds ?? elapsed)
 
   return (
@@ -62,32 +110,35 @@ export function ThinkingPanel({ steps, thinking, active, seconds, defaultOpen = 
         )}
       </div>
 
-      {/* DeepSeek-style: fixed 3-row window that auto-scrolls to the newest text. */}
-      {active && !open && (() => {
-        const text = (thinking.trim() || steps.join('\n')).trim()
-        return text ? (
-          <div
-            ref={previewRef}
-            className="mt-1 ml-1 h-[3.9rem] overflow-y-auto border-l-2 border-line pl-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            <div className="whitespace-pre-wrap break-words text-[0.82rem] leading-[1.3rem] text-muted">{text}</div>
+      {/* Collapsed 3-line preview: shown ONLY when actual thought text is streaming. */}
+      {active && !open && previewThought && (
+        <div
+          ref={previewRef}
+          className="mt-1 ml-1 h-[3.9rem] overflow-y-auto border-l-2 border-line pl-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <div className="whitespace-pre-wrap break-words text-[0.82rem] leading-[1.3rem] text-muted">
+            {previewThought}
           </div>
-        ) : null
-      })()}
+        </div>
+      )}
 
-      {open && (
-        <div className="mt-2 ml-1 animate-fade-up border-l-2 border-line pl-3">
-          {steps.length > 0 && (
-            <div className="mb-1 space-y-0.5">
-              {steps.map((step, i) => (
-                <SearchLine key={`${i}-${step}`} text={step} active={active && i === steps.length - 1} />
-              ))}
-            </div>
-          )}
-          {thinking.trim() && (
-            <div className="mt-1 max-h-[45vh] overflow-y-auto text-sm text-soft">
-              <Markdown>{thinking}</Markdown>
-            </div>
+      {open && hasContent && (
+        <div className="mt-2 ml-1 max-h-[50vh] overflow-y-auto animate-fade-up border-l-2 border-line pl-3 space-y-2">
+          {items.map((item, i) =>
+            item.kind === 'step' ? (
+              <SearchLine
+                key={`step-${i}`}
+                text={item.text}
+                active={active && i === lastStepIdx}
+              />
+            ) : (
+              <div
+                key={`thought-${i}`}
+                className="text-[0.86rem] leading-relaxed text-soft opacity-90"
+              >
+                <Markdown>{item.text}</Markdown>
+              </div>
+            ),
           )}
         </div>
       )}

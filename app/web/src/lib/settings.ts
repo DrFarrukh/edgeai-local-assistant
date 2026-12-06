@@ -17,6 +17,7 @@ export interface Settings {
   ttsVoice: string
   // Advanced gates
   showAllModels: boolean
+  forceCpu: boolean
   enableTavily: boolean
   enableVertex: boolean
 }
@@ -37,9 +38,10 @@ export function ctxOptionsFor(model: string | undefined): ContextWindow[] {
   return cap ? [cap] : CTX_OPTIONS
 }
 
-/** The context window that must be used for a model, if it is capped. */
+/** Auto-max 100%-GPU context window for each model. */
 export function forcedCtxFor(model: string | undefined): ContextWindow | undefined {
-  return model ? MODEL_CTX_OVERRIDES[model] : undefined
+  if (!model) return undefined
+  return MODEL_CTX_OVERRIDES[model] ?? 131072
 }
 
 /** Friendly display names for the curated local/experimental models.
@@ -144,6 +146,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ttsEnabled: false,
   ttsVoice: 'af_bella',
   showAllModels: false,
+  forceCpu: false,
   enableTavily: false,
   enableVertex: false,
 }

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Volume2, Loader2, AudioLines, Globe, Terminal, ChevronDown, ChevronRight, CheckCircle2, AlertCircle } from 'lucide-react'
 import { Markdown } from './Markdown'
-import { ThinkingPanel } from './ThinkingPanel'
+import { ThinkingPanel, type TraceItem } from './ThinkingPanel'
+export type { TraceItem }
 import { WeatherCard } from './WeatherCard'
 import { PlotCard, type PlotFigure } from './PlotCard'
 import { base64ToDataUrl, formatStats } from '../lib/utils'
@@ -17,6 +18,7 @@ export interface UIMessage {
   thinking?: string
   thinkingSeconds?: number
   steps?: string[]
+  trace?: TraceItem[]
   sources?: Source[]
   images?: ImageResult[]
   weather?: WeatherData
@@ -94,11 +96,14 @@ export function MessageBubble({
   }
 
   const steps = activeSteps ?? message.steps ?? []
+  const trace = message.trace
+  const hasTrace = !!(trace && trace.length > 0)
 
   return (
     <div className="animate-fade-up">
-      {(message.thinking || message.plan || (streaming && steps.length > 0) || streaming) && (
+      {(hasTrace || message.thinking || message.plan || steps.length > 0 || streaming) && (
         <ThinkingPanel
+          trace={trace}
           steps={steps}
           thinking={message.thinking ?? ''}
           active={!!streaming}
@@ -139,7 +144,7 @@ export function MessageBubble({
           {message.content}
         </Markdown>
       ) : streaming ? (
-        message.thinking || steps.length > 0 ? null : (
+        hasTrace || message.thinking || steps.length > 0 ? null : (
           <div className="flex items-center gap-2 py-1 text-sm text-muted">
             <span className="search-spark" />
             <span>Thinking…</span>
