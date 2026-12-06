@@ -175,23 +175,33 @@ export function ThinkingPanel({
       {open && hasContent && (
         <div
           ref={expandedRef}
-          className="mt-2 ml-1 max-h-[34vh] overflow-y-auto animate-fade-up border-l-2 border-line pl-3 space-y-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="mt-2 ml-1 max-h-[34vh] overflow-y-auto animate-fade-up border-l-2 border-line pl-3 space-y-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {items.map((item, i) =>
-            item.kind === 'step' ? (
-              <SearchLine
-                key={`step-${i}`}
-                text={item.text}
-                active={active && i === lastStepIdx}
-              />
-            ) : (
-              <ThoughtBlock
-                key={`thought-${i}`}
-                text={item.text}
-                hasLaterItem={i < items.length - 1}
-              />
-            ),
-          )}
+          {items.map((item, i) => (
+            <div key={`${item.kind}-${i}`}>
+              {item.kind === 'step' ? (
+                <SearchLine
+                  text={item.text}
+                  active={active && i === lastStepIdx}
+                />
+              ) : (
+                <ThoughtBlock
+                  text={item.text}
+                  hasLaterItem={i < items.length - 1}
+                />
+              )}
+              {i < items.length - 1 && (
+                <div
+                  className="flex w-1.5 flex-col items-center gap-[2.5px] py-0.5"
+                  aria-hidden
+                >
+                  <span className="h-[2px] w-[2px] rounded-full bg-[var(--fg-faint)]/50" />
+                  <span className="h-[2px] w-[2px] rounded-full bg-[var(--fg-faint)]/50" />
+                  <span className="h-[2px] w-[2px] rounded-full bg-[var(--fg-faint)]/50" />
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       )}
     </div>
